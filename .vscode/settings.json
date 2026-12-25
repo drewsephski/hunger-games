@@ -1,0 +1,11 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": [
+        "tsconfig.json",
+        "tsconfig.*.json"
+      ],
+      "url": "./node_modules/typescript/schemas/tsconfig.schema.json"
+    }
+  ]
+}
