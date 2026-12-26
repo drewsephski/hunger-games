@@ -99,3 +99,39 @@ describe('luck', () => {
     decide(sim, a.id, step({ do: 'build', target: s.id }), step({ do: 'store', target: s.id, items: '10 wood' })); until(sim, a.id); expect(s.done).toBe(true); expect(s.store.wood).toBe(2);
   });
 });
+
+describe('conflict', () => {
+  const brutal = (seed: string, n = 6): Genesis => ({ ...genesis(seed, n), conflict: 2 });
+  const face = (seed: string) => { const sim = Sim.create({ ...brutal(seed, 2), arrivals: false }), [a, b] = sim.living; const p = sim.standable(a.x + 1, a.z); b.x = p.x; b.z = p.z; for (const o of [a, b]) o.triggers = []; return { sim, a, b }; };
+  it('replays a brutal world, fights and all, to an identical world', () => {
+    const sim = Sim.create(brutal('blood', 8)); run(sim, DAY * 3); sim.command({ type: 'arms', x: 80, z: 80 }); run(sim, DAY);
+    expect(sim.living.concat(Object.values(sim.w.agents)).some((a) => a.stats.attacks > 0)).toBe(true);
+    expect(replay(structuredClone(sim.w.genesis), structuredClone(sim.w.inputs), sim.w.t).hash()).toBe(sim.hash());
+  });
+  it('lets one person kill another, credits the killer and leaves the goods with the body', () => {
+    const { sim, a, b } = face('kill'); a.inv = { blade: 1 }; b.inv = { bread: 7 }; b.health = 22;
+    decide(sim, a.id, step({ do: 'attack', target: b.id, for: 'kill' })); until(sim, a.id);
+    expect(b.alive).toBe(false); expect(b.slainBy).toBe(a.id); expect(a.stats.kills).toBe(1);
+    const g = Object.values(sim.w.structures).find((s) => s.kind === 'grave')!; expect(g.store.bread).toBe(7);
+    decide(sim, a.id, step({ do: 'take', target: g.id, items: '7 bread' })); expect(until(sim, a.id).status).toBe('done'); expect(a.inv.bread).toBe(7);
+  });
+  it('robs without creating goods, and the victim remembers who it was', () => {
+    const { sim, a, b } = face('rob'); a.inv = { blade: 1 }; b.inv = { berries: 6 };
+    decide(sim, a.id, step({ do: 'rob', target: b.id, items: '6 berries', text: 'Hand it over.' })); for (let i = 0; i < 12; i++) sim.tick();
+    decide(sim, b.id, step({ do: 'yield', target: a.id, items: '6 berries' })); until(sim, b.id); until(sim, a.id);
+    expect((a.inv.berries ?? 0) + (b.inv.berries ?? 0)).toBeLessThanOrEqual(6); expect(a.inv.berries).toBeGreaterThan(0); expect(b.wrongs?.[a.id]).toBeTruthy(); expect(b.regard[a.id].trust).toBeLessThan(0);
+  });
+  it('burns a building down unless someone puts it out', () => {
+    for (const save of [false, true]) {
+      const { sim, a, b } = face('fire'); a.inv = { wood: 2 }; sim.w.weather = 'clear'; const p = sim.standable(a.x + 4, a.z), h = sim.place('hut', p.x, p.z, null); h.done = true; h.progress = 1;
+      decide(sim, a.id, step({ do: 'burn', target: h.id })); expect(until(sim, a.id).status).toBe('done'); expect(h.burning).toBeGreaterThan(0);
+      if (save) { decide(sim, b.id, step({ do: 'help', target: h.id })); until(sim, b.id); }
+      for (let i = 0; i < 400; i++) { sim.w.weather = 'clear'; sim.tick(); } expect(!!sim.w.structures[h.id]).toBe(save);
+    }
+  });
+  it('gives every mind the same words about violence', () => {
+    const sim = Sim.create(brutal('fair', 4)), line = (id: string) => renderObservation(observe(sim, sim.w.agents[id])).split('\n').find((l) => l.startsWith('Your blood is up'));
+    expect(line('P1')).toBeTruthy(); for (const a of sim.living) expect(line(a.id)).toBe(line('P1'));
+    expect(renderObservation(observe(Sim.create(genesis('fair', 4)), sim.w.agents.P1))).not.toContain('Your blood is up');
+  });
+});

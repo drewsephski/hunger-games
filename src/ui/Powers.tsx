@@ -1,5 +1,5 @@
 'use client';
-import { CloudRain, Flame, Gem, Megaphone, Package, Sparkle, Sprout, Sun, UserPlus, Zap, type LucideIcon } from 'lucide-react';
+import { CloudRain, Swords, Flame, Gem, Megaphone, Package, Sparkle, Sprout, Sun, UserPlus, Zap, type LucideIcon } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useState, type ReactNode } from 'react';
 import { game } from '@/game/game';
@@ -7,7 +7,7 @@ import { useGame, useUI, type Power } from '@/game/ui-store';
 import type { GodCommand, NodeKind, Weather } from '@/sim/types';
 import { ModelMenu, modelName, Tip } from './bits';
 
-const HINT: Record<string, string> = { lightning: 'Click where the lightning should fall.', meteor: 'Click where the star should land.', cache: 'Click where the crate should wash up.', spawn: 'Click where they should wake up.', grow: 'Click where it should grow.' };
+const HINT: Record<string, string> = { lightning: 'Click where the lightning should fall.', meteor: 'Click where the star should land.', cache: 'Click where the crate should wash up.', arms: 'Click where the weapons should fall.', spawn: 'Click where they should wake up.', grow: 'Click where it should grow.' };
 function Menu({ icon: I, tip, children }: { icon: LucideIcon; tip: string; children: (close: () => void) => ReactNode }) {
   const [open, set] = useState(false);
   return <Popover.Root open={open} onOpenChange={set}><Tip text={tip} side="top"><Popover.Trigger asChild><button className="icon" data-on={open ? 1 : 0} aria-label={tip}><I size={18} strokeWidth={1.7} /></button></Popover.Trigger></Tip><Popover.Portal><Popover.Content className="pop p-1.5" side="top" sideOffset={12} collisionPadding={12}>{children(() => set(false))}</Popover.Content></Popover.Portal></Popover.Root>;
@@ -28,6 +28,7 @@ export function Powers() {
       <Menu icon={Sun} tip="Seasons and fortune">{(close) => <div className="w-64"><Row t="Turn the season" d={`End ${g.sim!.season} now`} onClick={() => do_({ type: 'skip-season' }, close)} /><Row t="Bless the land" d="Every bush, shoal and field fills up" onClick={() => do_({ type: 'bounty' }, close)} /><Row t="Blight the land" d="Wild food and crops wither" onClick={() => do_({ type: 'blight' }, close)} /></div>}</Menu>
       <Menu icon={Sprout} tip="Raise something from the ground">{(close) => <div className="w-48">{([['grove', 'A grove'], ['thicket', 'Berry bushes'], ['outcrop', 'Stone'], ['vein', 'An ore vein'], ['herbs', 'Healing herbs'], ['shoal', 'A shoal of fish']] as [NodeKind, string][]).map(([k, t]) => <Row key={k} t={t} onClick={() => { u.set({ power: `grow:${k}`, director: false }); close(); }} />)}</div>}</Menu>
       <Aim p="cache" icon={Package} tip="Wash a crate ashore, open to whoever finds it" />
+      <Aim p="arms" icon={Swords} tip="Drop a crate of weapons and let them sort it out" />
       <Tip text="Amber: a rare thing of no use at all. See what they make of it." side="top"><button className="icon" data-on={u.power === 'grow:amber' ? 1 : 0} aria-label="Raise an amber seam" onClick={() => aim('grow:amber')}><Gem size={18} strokeWidth={1.7} /></button></Tip>
       <span className="sep" />
       <Aim p="lightning" icon={Zap} tip="Lightning" />

@@ -19,7 +19,7 @@ const PER_DAY = 8, DAYS_PER_HOUR = 20;
 export function Start() {
   const g = useGame(), server = useUI((s) => s.server), set = useUI((s) => s.set);
   const [seed, setSeed] = useState('aurora'), [name, setName] = useState(''), [preset, setPreset] = useState<string>('offline'), [touched, setTouched] = useState(false), [more, setMore] = useState(false), [busy, setBusy] = useState(false);
-  const [roster, setRoster] = useState<string[]>(PRESETS[0].models), [start, setStart] = useState<Genesis['start']>('together'), [arrivals, setArrivals] = useState(true), [harsh, setHarsh] = useState(1), [fate, setFate] = useState<0 | 1 | 2>(1), [S, setS] = useState<Settings>({ ...DEFAULTS });
+  const [roster, setRoster] = useState<string[]>(PRESETS[0].models), [start, setStart] = useState<Genesis['start']>('together'), [arrivals, setArrivals] = useState(true), [harsh, setHarsh] = useState(1), [fate, setFate] = useState<0 | 1 | 2>(1), [conflict, setConflict] = useState<0 | 1 | 2>(2), [S, setS] = useState<Settings>({ ...DEFAULTS });
   useEffect(() => { void game.loadIndex(); }, []);
   // The island behind the form is the one you are about to start.
   useEffect(() => { const t = setTimeout(() => { game.sim = Sim.create({ seed: seed || 'aurora', name: '', roster: [], start: 'together', arrivals: false, maxPopulation: 0, harshness: 1 }); game.paused = true; game.emit(); }, game.sim ? 260 : 0); return () => clearTimeout(t); }, [seed]);
@@ -27,7 +27,7 @@ export function Start() {
   const choose = (id: string) => { const p = PRESETS.find((x) => x.id === id)!; setTouched(true); setPreset(id); setRoster(p.models.map((m) => resolveModel(m, game.catalogue))); };
   const change = (f: (r: string[]) => string[]) => { setTouched(true); setPreset(''); setRoster(f); };
   const live = roster.filter((m) => !isOffline(m)), perDay = useMemo(() => live.reduce((s, m) => s + estimateCall(g.catalogue.find((x) => x.id === m)) * (S.effort === 'none' ? 1 : S.effort === 'low' ? 1.8 : 3.5), 0) * PER_DAY, [live, g.catalogue, S.effort]);
-  const go = async () => { setBusy(true); await game.begin({ seed: seed || 'aurora', name: name.trim() || nameOf(seed), roster: roster.map((model) => ({ model })), start, arrivals, maxPopulation: Math.max(14, roster.length + 4), harshness: harsh, fate }, S); set({ director: true, selected: null, power: null, caption: '' }); };
+  const go = async () => { setBusy(true); await game.begin({ seed: seed || 'aurora', name: name.trim() || nameOf(seed), roster: roster.map((model) => ({ model })), start, arrivals, maxPopulation: Math.max(14, roster.length + 4), harshness: harsh, fate, conflict }, S); set({ director: true, selected: null, power: null, caption: '' }); };
   const saved = g.timelines.slice(0, 4);
   return <div className="start"><div className="col"><div className="body scroll">
     <h1>GENESIS</h1>
@@ -39,6 +39,9 @@ export function Start() {
       <div className="f"><label htmlFor="wn">World</label><input id="wn" className="field" value={name} placeholder={nameOf(seed)} maxLength={28} onChange={(e) => setName(e.target.value)} /></div>
       <div className="f"><label htmlFor="sd">Seed</label><div className="flex gap-1.5"><input id="sd" className="field" value={seed} maxLength={40} spellCheck={false} onChange={(e) => setSeed(e.target.value)} /><button className="icon" style={{ width: 38, height: 38 }} aria-label="Another island" onClick={() => setSeed(newSeed())}><Dices size={18} strokeWidth={1.75} /></button></div></div>
     </div>
+
+    <div className="f mb-5"><div className="label">Conflict</div><Seg label="Conflict" value={`${conflict}`} onChange={(v) => setConflict(+v as 0 | 1 | 2)} options={[{ v: '0', label: 'Calm' }, { v: '1', label: 'Tense' }, { v: '2', label: 'Brutal' }]} />
+      <p className="t-mute mt-1.5">{['Enough to go round. Violence is possible, and rare.', 'Food runs short, tempers are frayed, and crates are worth fighting over.', 'Far too little for everyone. They rob, burn and kill to live, and nobody forgets who did it.'][conflict]} The same for every mind.</p></div>
 
     <div className="f mb-5"><div className="label">Who wakes up here</div>
       <div className="grid grid-cols-2 gap-2 mb-3">{PRESETS.map((p) => <button key={p.id} className={`preset ${p.id === 'cheap' ? 'col-span-2 -order-1' : ''}`} data-on={preset === p.id ? 1 : 0} disabled={p.id !== 'offline' && !server?.live} onClick={() => choose(p.id)}><b>{p.name}</b><small>{p.blurb}</small></button>)}</div>

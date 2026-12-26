@@ -15,7 +15,7 @@ export function writePage(w: World, season: string, from: number, to: number): P
   }
   const said = E.filter((e) => (e.kind === 'speech' || e.kind === 'inscription') && e.text.length > 34 && e.text.length < 190), near = (e: WorldEvent) => (top.some((x) => Math.abs(x.t - e.t) < 60 && x.who.some((k) => e.who.includes(k))) ? 60 : 0) + Math.min(110, e.text.length);
   const q = said.sort((a, b) => near(b) - near(a))[0], n = (...k: EventKind[]) => E.filter((e) => k.includes(e.kind)).length;
-  return { day: dayOf(from + 1), season, t: to, lines: top.sort((a, b) => a.t - b.t).map((e) => e.text), quote: q ? { who: w.agents[q.who[0]]?.name ?? 'Someone', text: q.text.replace(/^.*?: “(.*)”$/s, '$1') } : null, pop: Object.values(w.agents).filter((a) => a.alive).length, built: n('build'), kind: n('gift', 'heal'), harm: n('theft', 'attack') };
+  return { day: dayOf(from + 1), season, t: to, lines: top.sort((a, b) => a.t - b.t).map((e) => e.text), quote: q ? { who: w.agents[q.who[0]]?.name ?? 'Someone', text: q.text.replace(/^.*?: “(.*)”$/s, '$1') } : null, pop: Object.values(w.agents).filter((a) => a.alive).length, built: n('build'), kind: n('gift', 'heal'), harm: n('theft', 'attack', 'death') };
 }
 export const sagaText = (w: World, pages: Page[], pretty: (s: string) => string) => {
   let season = ''; const out = [`THE SAGA OF ${w.genesis.name.toUpperCase()}`, `Seed ${w.genesis.seed}. First souls: ${w.order.slice(0, w.genesis.roster.length).map((i) => w.agents[i].name).join(', ')}.`, ''];
@@ -25,6 +25,9 @@ export const sagaText = (w: World, pages: Page[], pretty: (s: string) => string)
 
 export interface Title { name: string; why: string }
 const TITLES: { name: string; min: number; f: (a: Agent) => number; why: (n: number) => string }[] = [
+  { name: 'the Killer', min: 1, f: (a) => (a.stats.kills ?? 0) * 1.6, why: (n) => { const k = Math.round(n / 1.6); return `killed ${k === 1 ? 'someone' : `${k} people`}`; } },
+  { name: 'the Robber', min: 1, f: (a) => a.stats.robberies ?? 0, why: (n) => `robbed others ${n === 1 ? 'once' : `${n} times`}` },
+  { name: 'the Arsonist', min: 1, f: (a) => a.stats.fires ?? 0, why: (n) => `set fire to ${n === 1 ? 'a building' : `${n} buildings`}` },
   { name: 'the Violent', min: 2, f: (a) => a.stats.attacks * 1, why: (n) => `attacked others ${n} times` },
   { name: 'the Light-Fingered', min: 1, f: (a) => a.stats.thefts, why: (n) => `stole ${n === 1 ? 'once' : `${n} times`}` },
   { name: 'the Healer', min: 1, f: (a) => a.stats.heals, why: (n) => `tended the sick ${n === 1 ? 'once' : `${n} times`}` },

@@ -18,7 +18,7 @@ Needs Node 22 or later. `npm run dev` works too, but the production build is not
 |---|---|
 | `src/sim` | The world. A deterministic engine, 10 ticks a second, no React, no network. It alone changes state. |
 | `src/sim/observe.ts` | Builds what one person can know: what they see, remember, heard and are carrying. This text is all a model receives. |
-| `src/sim/protocol.ts` | The decision a mind may return (31 verbs, one flat schema). Everything is validated twice: shape here, meaning in the engine. |
+| `src/sim/protocol.ts` | The decision a mind may return (35 verbs, one flat schema). Everything is validated twice: shape here, meaning in the engine. |
 | `src/minds` | The model catalogue, rosters, and four offline baselines that double as experimental controls. |
 | `src/server`, `src/app/api` | The only code that sees your key. Calls OpenRouter through the AI SDK, tracks real cost, enforces a hard ceiling. |
 | `src/game` | Clock, decision scheduling, budget, saved timelines, export and replay. |
@@ -28,10 +28,18 @@ A model never touches the world. It returns a plan such as `offer P3 6 wood for 
 
 ## Fairness
 
-- Every mind gets the same system prompt, the same body and the same opportunities. No model is told what it is, and no prompt describes a personality.
+- Every mind gets the same system prompt, the same body and the same opportunities. No model is told what it is, and no prompt gives one mind a personality the others lack.
 - Names, ambitions and opinions are chosen by the models.
 - **Fair clock**: every decision takes the same in-world time and the world waits for slow answers.
 - **Rotate the minds**: fork any dawn and move every mind one body along. One run is an anecdote; compare several.
+
+## Conflict
+
+Set on the start screen, before a world begins: **Calm**, **Tense** or **Brutal** (the default).
+
+Above Calm, food grows back more slowly, crates of goods wash up to be fought over, and every mind reads the same extra paragraph telling it that it is on edge (Tense) or frightened, proud and quick to violence (Brutal), plus a list of what force could win from where it stands. So the aggression is prompted, not discovered. What you can compare is how differently each model acts on identical words. For how models behave unprompted, use Calm.
+
+People can threaten, rob, fight to wound or to kill, flee, give in, loot the dead and set buildings alight. Wounds slow them and can kill later. Victims remember who did it, so do witnesses, and friends of the dead hold it against the killer. Fights show blood. Pick Calm for a gentler world.
 
 ## Things that only you see
 

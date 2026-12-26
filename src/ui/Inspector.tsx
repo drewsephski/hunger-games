@@ -12,7 +12,7 @@ import { colorOf } from '@/minds/models';
 import { isOffline } from '@/minds/offline';
 import { Entry } from './Chronicle';
 import { useTitles } from './Fortune';
-import { Goods, IconBtn, ModelLine, ModelMenu, modelName, money, num, Portrait, secs, Seg, Tip, when } from './bits';
+import { fate, Goods, IconBtn, ModelLine, ModelMenu, modelName, money, num, Portrait, secs, Seg, Tip, when } from './bits';
 
 type Tab = 'mind' | 'memory' | 'talk' | 'ties' | 'life';
 const Need = ({ n, v }: { n: string; v: number }) => <div className="need" data-low={v < 28 ? 1 : 0}><span>{n}</span><div className="bar" role="meter" aria-label={n} aria-valuenow={Math.round(v)}><i style={{ width: `${Math.max(0, v)}%` }} /></div></div>;
@@ -48,7 +48,8 @@ function stepLine(s: ActionStep): string {
   const t = s.target ? pretty(label(s.target)) : '', i = s.items, q = s.text ? ` “${s.text}”` : '';
   switch (s.do) {
     case 'take': return `take ${i || 'what is there'} from ${t}`; case 'store': return `store ${i || 'everything'} in ${t}`; case 'give': return `give ${t} ${i}`; case 'offer': return `offer ${t} ${i} for ${s.for}`;
-    case 'promise': return `promise ${t} ${i}${s.for ? ` within ${s.for}` : ''}`; case 'steal': return `steal ${i || 'something'} from ${t}`; case 'go': return `go to ${t}`; case 'gather': return `gather ${i || ''} ${t ? `at ${t}` : ''}`; case 'share_map': return `tell ${t} what lies where`;
+    case 'promise': return `promise ${t} ${i}${s.for ? ` within ${s.for}` : ''}`; case 'attack': return `attack ${t}${s.for === 'kill' ? ', to kill' : s.for === 'take' ? ', for what they carry' : ''}`; case 'rob': return `rob ${t}${i ? ` of ${i}` : ''}${q ? `:${q}` : ''}`; case 'flee': return t ? `run from ${t}` : 'run away'; case 'yield': return `give in${t ? ` to ${t}` : ''}${i ? ` and hand over ${i}` : ''}`; case 'burn': return `set fire to ${t}`;
+    case 'steal': return `steal ${i || 'something'} from ${t}`; case 'go': return `go to ${t}`; case 'gather': return `gather ${i || ''} ${t ? `at ${t}` : ''}`; case 'share_map': return `tell ${t} what lies where`;
     case 'found': return `found a community:${q || ` ${t}`}${s.for ? `, “${s.for}”` : ''}`; case 'inscribe': return `carve on ${t}:${q}`; case 'vote': return `vote ${s.for || s.text || i || 'yes'} on ${t}`; case 'propose': return `propose ${s.for || t || 'a law'}:${q}`; case 'invite': return `invite ${t}${q ? `:${q}` : ''}`;
     default: return pretty(stepText(s));
   }
@@ -82,22 +83,31 @@ export function Inspector() {
   return <aside className="side panel" aria-label={a.name} key={id}>
     <header style={{ alignItems: 'flex-start', paddingTop: 15 }}><Portrait a={a} size={50} /><div className="flex-1 min-w-0 pl-1"><h2>{a.name}{T.has(id) && <Tip text={`Earned, not chosen: ${T.get(id)!.why}, more than anyone else. Nobody on the island hears this name.`}><span className="t-sky"> {T.get(id)!.name}</span></Tip>}</h2><div className="mt-1 text-[12.5px] overflow-hidden"><ModelLine id={a.model} /></div></div><IconBtn icon={Crosshair} tip={following ? 'Stop following' : 'Follow'} on={following} onClick={() => set({ following: !following })} /><IconBtn icon={X} tip="Close" k="Esc" onClick={() => set({ selected: null, following: false })} /></header>
     <div className="px-4 pb-3"><p className="t-serif text-[16px] leading-[1.38]">{a.ambition ? `“${cap(a.ambition.replace(/[.]$/, ''))}.”` : 'Has not settled on what they want yet.'}</p>
-      {a.alive ? <div className="grid grid-cols-4 gap-3 mt-3"><Need n="Food" v={a.food} /><Need n="Rest" v={a.energy} /><Need n="Warmth" v={a.warmth} /><Need n="Health" v={a.health} /></div> : <p className="mt-2 t-soft">Died of {a.cause} on {when(a.died!)}.</p>}
-      <div className="flex items-center gap-2 mt-3"><span className="flex-1 t-soft truncate">{a.alive ? `${a.act.label || 'idle'}${a.mood ? `, ${a.mood.toLowerCase()}` : ''}${a.sick ? ', sick' : ''}` : ''}</span><Intervene a={a} /></div></div>
+      {a.alive ? <div className="grid grid-cols-4 gap-3 mt-3"><Need n="Food" v={a.food} /><Need n="Rest" v={a.energy} /><Need n="Warmth" v={a.warmth} /><Need n="Health" v={a.health} /></div> : <p className="mt-2 t-soft">{cap(fate(a, w.agents))} on {when(a.died!)}.</p>}
+      <div className="flex items-center gap-2 mt-3"><span className="flex-1 t-soft truncate">{a.alive ? `${a.act.label || 'idle'}${a.mood ? `, ${a.mood.toLowerCase()}` : ''}${a.sick ? ', sick' : ''}${hurt(a.wound ?? 0)}${(a.shaken ?? 0) > 45 ? ', badly shaken' : ''}` : ''}</span><Intervene a={a} /></div></div>
     <div className="tabs" role="tablist">{([['mind', 'Mind'], ['memory', 'Memory'], ['talk', 'Words'], ['ties', 'Ties'], ['life', 'Life']] as [Tab, string][]).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} data-on={tab === k ? 1 : 0} onClick={() => setTab(k)}>{t}</button>)}</div>
     <div className="scroll flex-1" role="tabpanel">
       {tab === 'mind' && <>{D.map((d) => <Decision key={d.id} d={d} a={a} />)}{!D.length && <p className="t-mute p-4">They have not made a decision yet.</p>}{total > n && <button className="btn sm m-4" onClick={() => setN(n + 20)}>Show earlier decisions ({total - n})</button>}</>}
       {tab === 'memory' && <div className="p-4 grid gap-3">{[...a.memories].reverse().map((m, i) => <div key={i} className="grid grid-cols-[3px_1fr] gap-3"><i style={{ borderRadius: 3, background: m.kind === 'voice' ? 'var(--sky)' : `rgba(237,232,220,${0.12 + m.weight * 0.07})` }} /><div><p className={m.kind === 'diary' || m.kind === 'note' ? 't-serif text-[15.5px]' : ''}>{pretty(m.text)}</p><span className="t-mute text-xs">{when(m.t)}{m.kind === 'note' ? ', chose to remember' : m.kind === 'diary' ? ', diary' : m.kind === 'voice' ? ', from you' : ''}</span></div></div>)}{!a.memories.length && <p className="t-mute">Nothing yet.</p>}</div>}
       {tab === 'talk' && <div className="py-2">{w.events.filter((e) => e.kind === 'speech' && e.who.includes(id)).slice(-80).reverse().map((e) => <Entry key={e.id} e={e} />)}{!w.events.some((e) => e.kind === 'speech' && e.who.includes(id)) && <p className="t-mute p-4">Has not exchanged a word with anyone.</p>}</div>}
-      {tab === 'ties' && <Ties a={a} />}
-      {tab === 'life' && <div className="p-4"><Row k="Carrying"><Goods bag={a.inv} empty="Empty hands" /></Row><Row k="Home">{a.home && w.structures[a.home] ? <PlaceLink s={w.structures[a.home]} /> : 'Sleeps rough'}</Row><Row k="Community">{com ? `${com.name}${com.leader === id ? ', leads it' : ''}` : 'None'}</Row>
+      {tab === 'ties' && <><Feuds a={a} /><Ties a={a} /></>}
+      {tab === 'life' && <div className="p-4"><Row k="Carrying"><Goods bag={a.inv} empty="Empty hands" /></Row><Row k="Armed with">{a.inv.blade ? 'A blade' : a.inv.spear ? 'A spear' : a.inv.tool ? 'A tool' : 'Bare hands'}</Row><Row k="Home">{a.home && w.structures[a.home] ? <PlaceLink s={w.structures[a.home]} /> : 'Sleeps rough'}</Row><Row k="Community">{com ? `${com.name}${com.leader === id ? ', leads it' : ''}` : 'None'}</Row>
         <Row k="Owns">{(() => { const L = Object.values(w.structures).filter((s) => s.owner === id && s.kind !== 'grave'); return L.length ? <span className="grid gap-1">{L.map((s) => <PlaceLink key={s.id} s={s} />)}</span> : 'Nothing built'; })()}</Row>
         <Row k="Promises">{a.stats.promises ? `${a.stats.promises} made, ${a.stats.kept} kept, ${a.stats.broken} broken` : 'None made'}</Row>
-        <div className="label mt-4 mb-1">Skills</div>{Object.entries(a.skills).map(([k, v]) => <Row key={k} k={k[0].toUpperCase() + k.slice(1)}><span className="block h-1 mt-2 rounded bg-[var(--line2)]"><i className="block h-1 rounded" style={{ width: `${v * 100}%`, background: colorOf(a.model) }} /></span></Row>)}
-        <div className="label mt-4 mb-1">So far</div><Row k="Gathered">{num(a.stats.gathered)}</Row><Row k="Built">{num(a.stats.built)}</Row><Row k="Gave away">{num(a.stats.gifts)} times</Row><Row k="Trades">{num(a.stats.trades)}</Row><Row k="Thefts">{num(a.stats.thefts)}</Row><Row k="Walked">{num(a.stats.walked)} paces</Row></div>}
+        <div className="label mt-4 mb-1">Skills</div>{[...Object.entries(a.skills), ['fighting', a.might ?? 0] as [string, number]].map(([k, v]) => <Row key={k} k={k[0].toUpperCase() + k.slice(1)}><span className="block h-1 mt-2 rounded bg-[var(--line2)]"><i className="block h-1 rounded" style={{ width: `${v * 100}%`, background: colorOf(a.model) }} /></span></Row>)}
+        <div className="label mt-4 mb-1">So far</div><Row k="Gathered">{num(a.stats.gathered)}</Row><Row k="Built">{num(a.stats.built)}</Row><Row k="Gave away">{num(a.stats.gifts)} times</Row><Row k="Trades">{num(a.stats.trades)}</Row><Row k="Thefts">{num(a.stats.thefts)}</Row><Row k="Fights started">{num(a.stats.attacks)}</Row><Row k="Robberies">{num(a.stats.robberies ?? 0)}</Row><Row k="Killed">{Object.values(w.agents).filter((o) => o.slainBy === id).map((o, i) => <span key={o.id}>{i > 0 && ', '}<Who id={o.id} /></span>)}{!a.stats.kills && 'Nobody'}</Row><Row k="Fires set">{num(a.stats.fires ?? 0)}</Row><Row k="Walked">{num(a.stats.walked)} paces</Row></div>}
     </div>
     {a.alive && <Whisper a={a} />}
   </aside>;
+}
+
+const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+const hurt = (n: number) => (n > 55 ? ', gravely wounded' : n > 25 ? ', wounded' : n > 8 ? ', bruised' : '');
+/** What they have not forgiven, and who has not forgiven them. */
+function Feuds({ a }: { a: Agent }) {
+  const w = game.sim!.w, tell = (x: NonNullable<Agent['wrongs']>[string]) => [x.killed.length && `killed ${x.killed.join(' and ')}`, x.hits && `struck them ${times(x.hits)}`, x.thefts && `robbed them ${times(x.thefts)}`, x.fires && 'burnt their property'].filter(Boolean).join(', ');
+  const mine = Object.entries(a.wrongs ?? {}).filter(([id, x]) => w.agents[id] && tell(x)), theirs = Object.values(w.agents).filter((o) => o.alive && o.wrongs?.[a.id] && tell(o.wrongs[a.id])); if (!mine.length && !theirs.length) return null;
+  return <div className="p-4 pb-0 grid gap-3">{mine.length > 0 && <div><div className="label mb-1">Has not forgiven</div>{mine.map(([id, x]) => <p key={id} className="py-0.5"><Who id={id} /> <span className="t-soft">{tell(x)}{w.agents[id].alive ? '' : ', now dead'}</span></p>)}</div>}{theirs.length > 0 && <div><div className="label mb-1">Has made enemies of</div>{theirs.map((o) => <p key={o.id} className="py-0.5"><Who id={o.id} /></p>)}</div>}</div>;
 }
 
 function Ties({ a }: { a: Agent }) {
@@ -114,7 +124,7 @@ export function PlaceCard() {
   return <aside className="side panel" aria-label={title(s)}><header><h2 className="flex-1">{title(s)}</h2><IconBtn icon={X} tip="Close" k="Esc" onClick={() => set({ place: null })} /></header>
     <div className="scroll flex-1"><div className="px-4 pb-3">{s.inscription && <p className="t-serif text-[17px] mb-3">“{s.inscription}”{s.inscribedBy && <span className="t-mute text-sm not-italic"> carved by {w.agents[s.inscribedBy]?.name}</span>}</p>}
       <Row k="Built by">{s.builders.length ? s.builders.map((b, i) => <span key={b}>{i > 0 && ', '}<Who id={b} /></span>) : 'Nobody'}</Row><Row k="Belongs to">{s.owner ? <Who id={s.owner} /> : s.community ? w.communities[s.community]?.name : 'Nobody'}</Row>{s.kind !== 'grave' && <Row k="Open to">{s.access === 'private' ? 'Its owner' : s.access === 'community' ? 'The community' : 'Everyone'}</Row>}
-      {!s.done && <Row k="Progress">{Math.round(s.progress * 100)}%{Object.values(s.needs).some((n) => n! > 0) && <span className="block mt-1"><span className="t-mute">Still needs </span><Goods bag={s.needs} /></span>}</Row>}
+      {!!s.burning && <p className="mb-2 font-semibold" style={{ color: 'var(--bad)' }}>On fire{s.litBy ? <>, set by <Who id={s.litBy} /></> : ''}</p>}{!s.done && <Row k="Progress">{Math.round(s.progress * 100)}%{Object.values(s.needs).some((n) => n! > 0) && <span className="block mt-1"><span className="t-mute">Still needs </span><Goods bag={s.needs} /></span>}</Row>}
       {s.kind === 'farm' && s.done && <Row k="Crop">{s.planted ? `${Math.round(s.growth * 100)}% grown` : 'Fallow'}</Row>}{s.kind === 'campfire' && <Row k="Fuel">{s.fuel > 0 ? 'Burning' : 'Gone out'}</Row>}
       {s.kind !== 'farm' && s.kind !== 'campfire' && s.kind !== 'sign' && <Row k="Holds"><Goods bag={s.store} /></Row>}</div>
       <div className="dayrule">What happened here</div>{E.map((e) => <Entry key={e.id} e={e} />)}{!E.length && <p className="t-mute px-4 py-2">Nothing of note.</p>}</div></aside>;

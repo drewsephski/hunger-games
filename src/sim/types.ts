@@ -1,7 +1,7 @@
 import type { RngState } from './rng';
 import type { ActionStep, MindDecision } from './protocol';
 
-export const ITEMS = ['berries', 'fish', 'grain', 'bread', 'wood', 'stone', 'ore', 'tool', 'herbs', 'amber'] as const;
+export const ITEMS = ['berries', 'fish', 'grain', 'bread', 'wood', 'stone', 'ore', 'tool', 'herbs', 'amber', 'spear', 'blade'] as const;
 export type Item = (typeof ITEMS)[number];
 export type Bag = Partial<Record<Item, number>>;
 
@@ -27,6 +27,8 @@ export interface Structure {
   /** farm: 0 fallow → 1 ripe */
   growth: number; planted: boolean;
   builtTick: number; builders: string[]; variant: number;
+  /** ticks of burning left before it falls, and who lit it */
+  burning?: number; litBy?: string;
 }
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
@@ -49,7 +51,7 @@ export interface Agent {
   inv: Bag; toolUses: number;
   skills: Record<'gathering' | 'fishing' | 'farming' | 'building' | 'crafting', number>;
   plan: PlannedStep[]; decisionId: string | null; results: StepResult[];
-  act: { kind: ActivityKind; label: string; t: number; n: number; path: number[] | null; pi: number; goal: { x: number; z: number } | null; ref: string | null; stuck: number };
+  act: { kind: ActivityKind; label: string; t: number; n: number; path: number[] | null; pi: number; goal: { x: number; z: number } | null; ref: string | null; stuck: number; run?: boolean };
   sleeping: boolean; chat: number;
   home: string | null; community: string | null;
   ambition: string; creed: string; mood: string;
@@ -60,6 +62,20 @@ export interface Agent {
   awaiting: boolean; lastAsk: number; asks: number; lastDiaryDay: number;
   rng: RngState;
   stats: AgentStats;
+  /** open wounds, 0 to 100: they bleed, slow and weaken until they close */
+  wound?: number;
+  /** skill at violence, 0 to 1. Everyone is born with a little; the rest is learnt by doing. */
+  might?: number;
+  /** grief and fear, 0 to 100 */
+  shaken?: number;
+  /** who they are trading blows with, and when last */
+  foe?: { id: string; t: number } | null;
+  lastHurt?: { by: string; with: string; t: number };
+  /** goods demanded from them under threat */
+  demand?: { by: string; items: Bag; t: number } | null;
+  /** what each other person has done to them, as far as they know */
+  wrongs?: Record<string, { hits: number; thefts: number; fires: number; killed: string[]; t: number }>;
+  slainBy?: string;
 }
 export interface AgentStats {
   gathered: number; crafted: number; built: number; harvested: number; labour: number;
@@ -67,9 +83,10 @@ export interface AgentStats {
   promises: number; kept: number; broken: number; thefts: number; attacks: number; heals: number;
   words: number; talks: number; partners: string[]; steps: number; stepsOk: number;
   laws: number; votes: number; explored: number; walked: number; taught: number;
+  kills?: number; robberies?: number; fires?: number; blows?: number;
 }
 
-export type TriggerKind = 'awakening' | 'plan-finished' | 'plan-failed' | 'spoken-to' | 'offer' | 'attacked' | 'robbed' | 'witnessed' | 'crisis' | 'dawn' | 'voice' | 'omen' | 'vote' | 'loss' | 'promise';
+export type TriggerKind = 'awakening' | 'plan-finished' | 'plan-failed' | 'spoken-to' | 'offer' | 'attacked' | 'threatened' | 'robbed' | 'witnessed' | 'crisis' | 'dawn' | 'voice' | 'omen' | 'vote' | 'loss' | 'promise';
 
 export interface Offer { id: string; kind: 'trade' | 'invite'; from: string; to: string; give: Bag; want: Bag; text: string; t: number; expires: number; community?: string }
 export interface Pledge { id: string; from: string; to: string; items: Bag; left: Bag; text: string; t: number; due: number; status: 'open' | 'kept' | 'broken' }
@@ -85,7 +102,7 @@ export type GodCommand =
   | { type: 'weather'; weather: Weather; days: number }
   | { type: 'skip-season' }
   | { type: 'bounty' | 'blight' }
-  | { type: 'lightning' | 'meteor' | 'cache'; x: number; z: number }
+  | { type: 'lightning' | 'meteor' | 'cache' | 'arms'; x: number; z: number }
   | { type: 'grow'; kind: NodeKind; x: number; z: number }
   | { type: 'spawn'; model: string; x: number; z: number; name?: string }
   | { type: 'whisper'; agent: string; text: string }
@@ -105,8 +122,10 @@ export interface Genesis {
   arrivals: boolean; maxPopulation: number; harshness: number;
   /** how often the island itself stirs things up: 0 never, 1 now and then, 2 often */
   fate?: 0 | 1 | 2;
+  /** how little there is to go round: 0 enough, 1 short, 2 not nearly enough. Same for everyone. */
+  conflict?: 0 | 1 | 2;
 }
-export interface Sample { t: number; pop: number; food: number; structures: number; communities: number; trust: number; byModel: Record<string, { wealth: number; alive: number; trust: number; gifts: number; harms: number }> }
+export interface Sample { t: number; pop: number; food: number; structures: number; communities: number; trust: number; byModel: Record<string, { wealth: number; alive: number; trust: number; gifts: number; harms: number; kills?: number }> }
 
 export interface World {
   v: 1; genesis: Genesis; t: number; rng: RngState; seq: number;
@@ -120,4 +139,7 @@ export interface World {
   /** footfall per cell; trails emerge where people actually walk */
   wear: Uint8Array; scorch: { x: number; z: number; r: number; t: number }[];
   arrivalsCount: number;
+  /** recent blows, for the eye and ear only */
+  hits?: { t: number; x: number; z: number; by: string; to: string; dmg: number; arm: string }[];
+  blood?: { x: number; z: number; r: number; t: number }[];
 }

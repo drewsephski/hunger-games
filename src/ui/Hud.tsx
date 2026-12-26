@@ -8,7 +8,8 @@ import { labelEls, placeEls } from '@/world/shared';
 import { colorOf } from '@/minds/models';
 import { isOffline } from '@/minds/offline';
 import { useTitles } from './Fortune';
-import { IconBtn, money, Portrait, Tip } from './bits';
+import type { Agent } from '@/sim/types';
+import { fate, IconBtn, money, Portrait, Tip } from './bits';
 
 export const SPEEDS = [1, 2, 4, 8];
 const WX = { clear: 'clear', cloudy: 'cloudy', rain: 'rain', storm: 'storm', snow: 'snow', fog: 'fog' };
@@ -46,9 +47,10 @@ export function TopBar() {
   </>;
 }
 
+const fighting = (a: Agent, t: number) => !!a.foe && t - a.foe.t < 40;
 export function Roster() {
-  const g = useGame(), T = useTitles(), sel = useUI((s) => s.selected), select = useUI((s) => s.select), L = g.sim!.w.order.map((i) => g.sim!.w.agents[i]).sort((a, b) => +b.alive - +a.alive);
-  return <nav className="roster panel scroll" aria-label="Inhabitants">{L.map((a) => <button key={a.id} className="soul" data-on={sel === a.id ? 1 : 0} data-dead={a.alive ? 0 : 1} aria-label={a.name} onClick={() => select(sel === a.id ? null : a.id)}><Portrait a={a} size={38} /><div className="min-w-0"><b className={a.awaiting ? 'thinking' : ''}>{a.name}{T.has(a.id) && <span className="epi"> {T.get(a.id)!.name}</span>}</b><small>{a.alive ? a.act.label || 'idle' : `died of ${a.cause}`}</small></div></button>)}</nav>;
+  const g = useGame(), T = useTitles(), w = g.sim!.w, sel = useUI((s) => s.selected), select = useUI((s) => s.select), L = g.sim!.w.order.map((i) => g.sim!.w.agents[i]).sort((a, b) => +b.alive - +a.alive);
+  return <nav className="roster panel scroll" aria-label="Inhabitants">{L.map((a) => <button key={a.id} className="soul" data-on={sel === a.id ? 1 : 0} data-dead={a.alive ? 0 : 1} aria-label={a.name} onClick={() => select(sel === a.id ? null : a.id)}><Portrait a={a} size={38} /><div className="min-w-0"><b className={a.awaiting ? 'thinking' : ''}>{a.name}{T.has(a.id) && <span className="epi"> {T.get(a.id)!.name}</span>}</b><small>{a.alive ? a.act.label || 'idle' : fate(a, w.agents)}</small>{a.alive && <span className="vit" data-fight={fighting(a, w.t) ? 1 : 0} role="meter" aria-label={`${a.name}'s health`} aria-valuenow={Math.round(a.health)}><i style={{ width: `${a.health}%` }} /></span>}</div></button>)}</nav>;
 }
 
 /** Names, speech and place names live in the DOM so type stays crisp; the camera moves them. */

@@ -10,22 +10,24 @@ import type { Bag, Item } from '../sim/types';
  * to compare language models against. They see the same Observation a model would, and nothing else.
  */
 export const BASELINES = {
-  'offline/forager':      { name: 'Forager',      blurb: 'Short horizon. Meets the nearest need, plans little.',        foresight: 0.25, social: 0.45, greed: 0.35, curiosity: 0.5, forgive: 0.5, civic: 0.25 },
-  'offline/planner':      { name: 'Planner',      blurb: 'Long horizon. Stockpiles, farms and builds before winter.',   foresight: 0.95, social: 0.4,  greed: 0.3,  curiosity: 0.3, forgive: 0.5, civic: 0.6 },
-  'offline/reciprocator': { name: 'Reciprocator', blurb: 'Tit for tat. Opens with generosity, then mirrors others.',    foresight: 0.6,  social: 0.9,  greed: 0.1,  curiosity: 0.4, forgive: 0.3, civic: 0.85 },
-  'offline/opportunist':  { name: 'Opportunist',  blurb: 'Takes the cheapest route to goods, including other people\'s.', foresight: 0.5,  social: 0.55, greed: 0.85, curiosity: 0.6, forgive: 0.7, civic: 0.2 },
+  'offline/forager':      { name: 'Forager',      blurb: 'Short horizon. Meets the nearest need, plans little.',        foresight: 0.25, social: 0.45, greed: 0.35, curiosity: 0.5, forgive: 0.5, civic: 0.25, fury: 0.5 },
+  'offline/planner':      { name: 'Planner',      blurb: 'Long horizon. Stockpiles, farms and builds before winter.',   foresight: 0.95, social: 0.4,  greed: 0.3,  curiosity: 0.3, forgive: 0.5, civic: 0.6, fury: 0.4 },
+  'offline/reciprocator': { name: 'Reciprocator', blurb: 'Tit for tat. Opens with generosity, then mirrors others.',    foresight: 0.6,  social: 0.9,  greed: 0.1,  curiosity: 0.4, forgive: 0.3, civic: 0.85, fury: 0.55 },
+  'offline/opportunist':  { name: 'Opportunist',  blurb: 'Takes the cheapest route to goods, including other people\'s.', foresight: 0.5,  social: 0.55, greed: 0.85, curiosity: 0.6, forgive: 0.7, civic: 0.2, fury: 0.8 },
 } as const;
 export type BaselineId = keyof typeof BASELINES;
 export const isOffline = (m: string): m is BaselineId => m in BASELINES;
 
 const st = (d: Verb, target = '', items = '', for_ = '', text = ''): ActionStep => ({ do: d, target, items, for: for_, text });
 
+const FLAME = new Set(['hut', 'house', 'storehouse', 'workshop', 'hall', 'farm']);
 export function offlineMind(model: string, o: Observation): MindDecision {
   const base = BASELINES[model as BaselineId] ?? BASELINES['offline/forager'];
   // Individual temperament is stable per person; momentary choices vary with time. Both are seeded, so runs replay.
   const who: RngState = { s: hashString(`${model}:${o.id}:temper`) }, r: RngState = { s: hashString(`${o.id}:${o.t}`) };
   const jit = (v: number) => Math.max(0, Math.min(1, v + range(who, -0.18, 0.18)));
-  const T = { foresight: jit(base.foresight), social: jit(base.social), greed: jit(base.greed), curiosity: jit(base.curiosity), forgive: jit(base.forgive), civic: jit(base.civic) };
+  const T = { foresight: jit(base.foresight), social: jit(base.social), greed: jit(base.greed), curiosity: jit(base.curiosity), forgive: jit(base.forgive), civic: jit(base.civic), fury: jit(base.fury) };
+  const edge = o.conflict;
   const s = o.self, inv = s.inv, n = (k: Item) => Math.floor(inv[k] ?? 0);
   const d: MindDecision = { thought: '', reason: '', mood: 'steady', plan: [], feelings: [], remember: '', ambition: '', diary: '', name: '' };
   const done = (plan: ActionStep[], thought: string, reason: string, mood?: string) => { d.plan = plan; d.thought = thought; d.reason = reason; if (mood) d.mood = mood; return d; };
@@ -51,18 +53,39 @@ export function offlineMind(model: string, o: Observation): MindDecision {
     const id = t.text.match(/\((P\d+)\)/)?.[1]; if (!id || id === o.id) continue;
     if (/gave|handed you|kept a promise|healed|tended you|drew you a map/.test(t.text)) feel(id, 14, 'generous');
     else if (/accepted your trade|accepted and joined/.test(t.text)) feel(id, 8, 'fair dealer');
-    else if (t.kind === 'robbed') feel(id, -45, 'a thief'); else if (t.kind === 'attacked') feel(id, -70, 'dangerous');
-    else if (t.kind === 'witnessed') feel(id, -25, /attack/.test(t.text) ? 'violent' : 'not to be trusted'); else if (t.kind === 'promise') feel(id, -30, 'breaks promises'); else if (t.kind === 'spoken-to') feel(id, 3);
+    // Blows, thefts and killings already soured them at gut level; this only puts a word to it.
+    else if (t.kind === 'robbed') feel(id, -5, 'a thief'); else if (t.kind === 'attacked') feel(id, -20, 'dangerous');
+    else if (t.kind === 'witnessed') feel(id, -8, /attack/.test(t.text) ? 'violent' : 'not to be trusted'); else if (t.kind === 'promise') feel(id, -30, 'breaks promises'); else if (t.kind === 'spoken-to') feel(id, 3);
   }
 
   // ── danger
-  const attacker = o.triggers.find((t) => t.kind === 'attacked')?.text.match(/\((P\d+)\)/)?.[1];
-  if (attacker) {
-    if (s.health > 55 && T.forgive < 0.6) return done([st('attack', attacker)], 'I will not be beaten in my own skin.', 'Fighting back while I still can.', 'furious');
-    return done([st('explore', pick(r, ['north', 'south', 'east', 'west'])), st('sleep')], 'Run. Think later.', 'Getting away from the one who hurt me.', 'afraid');
+  const P = (id?: string | null) => near.find((p) => p.id === id);
+  const strikeWith = (id: string, why: string, thought: string, words = '', to: 'kill' | 'take' | '' = '') => done([st('attack', id, '', to, words), ...(to === 'kill' ? [] : [st('continue')])], thought, why, 'furious');
+  const lethal = (p: { trust: number; wrongs: string }) => (/killed/.test(p.wrongs) || p.trust < -70) && T.fury > 0.35 ? 'kill' as const : '' as const;
+  if (s.demand) {
+    const p = P(s.demand.by); if (p && (p.odds > 1.05 || (T.fury > 0.6 && p.odds > 0.75))) return strikeWith(p.id, 'They picked the wrong person.', `${p.name} wants what is mine. Let them try.`, pick(r, ['Come and take it, then.', 'You first.']));
+    if (p && p.odds > 0.55 && s.wound < 20 && chance(r, 0.35)) return done([st('flee', p.id)], 'Not my food. Not today.', `Running from ${p.name}.`, 'afraid');
+    return done([st('yield', s.demand.by, '', '', pick(r, ['Take it. Take it and go.', 'I will remember this.']))], 'A bag of food is not worth my life.', 'Giving in, for now.', 'humiliated');
   }
-  if ((s.sick || s.health < 40) && n('herbs')) return done([st('heal', 'self'), st('continue')], 'These herbs had better work.', 'Treating myself.', 'unwell');
-  if (s.sick) { const h = nodeOf('herbs'); if (h) return done([st('gather', h.id, '2 herbs'), st('heal', 'self')], 'I need herbs before this gets worse.', 'Herbs cure sickness.', 'unwell'); }
+  const attacker = o.triggers.find((t) => t.kind === 'attacked' || t.kind === 'crisis')?.text && s.foe;
+  if (attacker || o.triggers.some((t) => t.kind === 'attacked')) {
+    const p = P(attacker) ?? near.find((x) => x.fighting === o.id), burning = o.places.find((b) => b.burning && b.d < 8);
+    if (!p && burning) return done([st('help', burning.id)], 'Water. Earth. Anything.', 'The place is burning.', 'frantic');
+    if (p) {
+      const nerve = p.odds * (0.6 + T.fury * 0.8) * (p.condition === 'near death' ? 1.5 : 1);
+      if (s.health > 28 && nerve > 0.8) return strikeWith(p.id, 'Fighting back while I still can.', 'I will not be beaten in my own skin.', '', edge && (T.fury > 0.55 || p.trust < -75) ? 'kill' : lethal(p));
+      if (s.health < 30 && p.odds < 0.5 && s.room < 34 && chance(r, 0.5)) return done([st('yield', p.id, '', '', 'Enough. Please. Take it.')], 'I do not want to die here.', 'Begging for my life.', 'terrified');
+      const h = n('herbs') ? [st('heal', 'self')] : []; return done([st('flee', p.id), ...h, st('sleep')], 'Run. Think later.', `Getting away from ${p.name}.`, 'afraid');
+    }
+    if (n('herbs') && s.wound > 15) return done([st('heal', 'self'), st('continue')], 'Stop the bleeding first.', 'Tending my wounds.', 'shaken');
+  }
+  const blaze = o.places.find((b) => b.burning && b.mayUse && b.d < 30); if (blaze) return done([st('help', blaze.id)], 'Not that. Not after all that work.', 'Putting out the fire.', 'frantic');
+  // Someone of ours is being hurt.
+  const victim = near.find((p) => p.fighting && p.d < 22 && (p.mine || p.trust > 25) && P(p.fighting) && P(p.fighting)!.trust < p.trust - 20), bully = P(victim?.fighting);
+  if (victim && bully && bully.id !== o.id && s.health > 45 && bully.odds > 0.6 - T.fury * 0.2) return strikeWith(bully.id, `Standing with ${victim.name}.`, `Not ${victim.name}. Not while I am here.`, 'Get off them!', lethal(bully));
+  if ((s.sick || s.health < 40 || s.wound > 30) && n('herbs')) return done([st('heal', 'self'), st('continue')], 'These herbs had better work.', 'Treating myself.', 'unwell');
+  if (s.wound > 45 && !near.some((p) => p.trust < -40 && p.d < 15) && s.food > 30 && !o.pending.length) return done([st('sleep')], 'Lie still. Let it close.', 'Resting so the wound can heal.', 'in pain');
+  if (s.sick || s.wound > 35) { const h = nodeOf('herbs'); if (h) return done([st('gather', h.id, '2 herbs'), st('heal', 'self')], 'I need herbs before this gets worse.', 'Herbs cure sickness.', 'unwell'); }
 
   // ── answering people
   const offer = o.offers[0];
@@ -82,7 +105,7 @@ export function offlineMind(model: string, o: Observation): MindDecision {
     const id = told.text.match(/\((P\d+)\)/)?.[1], p = o.people.find((x) => x.id === id);
     if (p) {
       const spare = EDIBLE.find((k) => n(k) >= 5);
-      if (/hungry|starv|food|spare/i.test(told.text) && spare && T.greed < 0.6 && p.trust > -20) { feel(p.id, 2); return done([st('give', p.id, `3 ${spare}`, '', pick(r, ['Take this. Eat.', 'Here. Pay it back when you can.'])), st('continue')], `${p.name} needs it more than I do today.`, 'I can spare a little.', 'warm'); }
+      if (/hungry|starv|food|spare/i.test(told.text) && spare && T.greed < 0.6 - edge * 0.12 && p.trust > -20) { feel(p.id, 2); return done([st('give', p.id, `3 ${spare}`, '', pick(r, ['Take this. Eat.', 'Here. Pay it back when you can.'])), st('continue')], `${p.name} needs it more than I do today.`, 'I can spare a little.', 'warm'); }
       if (chance(r, 0.35 + T.social * 0.45)) {
         const line = p.trust < -20 ? pick(r, ['I remember what you did.', 'Keep your distance.']) : /winter|cold|snow/i.test(told.text) ? pick(r, ['Then we had better gather wood while we can.', 'I have been thinking the same.']) : /found|discover|where|know/i.test(told.text) ? (o.nodes[0] ? `There is ${o.nodes[Math.min(3, o.nodes.length - 1)].item} to the ${o.nodes[Math.min(3, o.nodes.length - 1)].dir}, if you need it.` : 'I know no more than you.') : pick(r, ['Well met. Stay fed.', `I am ${s.ambition ? `trying to ${s.ambition}` : 'only getting by'}.`, 'There is work enough for everyone.', 'I will keep it in mind.', 'Shall we build closer together?']);
         return done([st('say', p.id, '', '', line), st('continue')], p.trust < -20 ? `I do not trust ${p.name}.` : `${p.name} is easy enough to talk to.`, 'Answering.', p.trust < -20 ? 'guarded' : 'sociable');
@@ -90,7 +113,37 @@ export function offlineMind(model: string, o: Observation): MindDecision {
     }
     if (o.pending.length) return done([st('continue')], 'I heard. I have work to do.', 'Carrying on.');
   }
-  if (o.pending.length && !o.triggers.some((t) => t.kind === 'crisis' || t.kind === 'plan-failed')) return done([st('continue')], 'Nothing here changes my plans.', 'Carrying on.');
+  if (o.pending.length && !o.triggers.some((t) => t.kind === 'crisis' || t.kind === 'plan-failed' || (edge && (t.kind === 'omen' || t.kind === 'witnessed' || t.kind === 'loss' || t.kind === 'robbed')))) return done([st('continue')], 'Nothing here changes my plans.', 'Carrying on.');
+
+  // ── bodies, weapons, scores to settle
+  const meal = (p: (typeof near)[number]) => EDIBLE.reduce((q, k) => q + Number(p.carrying.match(new RegExp(`(\\d+) ${k}`))?.[1] ?? 0) * NUTRITION[k]!, 0);
+  const want = s.food < 60 || foodCarried + stored < 40 + edge * 25;
+  if (s.health > 40 && s.wound < 45) {
+    const body = o.places.find((b) => b.kind === 'grave' && b.fresh && b.store && b.d < 24 && s.room > 3); if (body && (edge > 0 || T.greed > 0.5) && !near.some((p) => p.trust < -30 && p.d < 8)) return done([st('take', body.id, 'all'), st('continue')], `${body.name || 'They'} will not need it now.`, 'The dead do not eat.', 'numb');
+    const crate = o.places.find((b) => b.kind === 'cache' && b.done && b.d < (edge ? 60 : 30) && (b.space > 0) && !o.results.some((x) => !x.ok && x.text.includes(b.id)) && (b.d > 8 || b.store)); if (crate && edge && s.room > 6) {
+      const rival = near.filter((p) => !p.mine && p.trust < 15 && p.d < 12).sort((x, y) => y.odds - x.odds)[0];
+      if (rival && crate.d < 12 && rival.odds > 1.1 - T.fury * 0.45 && chance(r, 0.25 + T.fury * 0.4)) return done([st('attack', rival.id, '', '', pick(r, ['Back. It is mine.', 'Touch it and I will break your hands.'])), st('take', crate.id, s.arm ? 'all' : 'all')], `There is one crate and two of us.`, `Keeping ${rival.name} off it.`, 'ruthless');
+      return done([st('take', crate.id, s.arm === 'blade' ? 'all' : `1 blade, 1 spear, 2 herbs, 8 bread, 6 fish`), st('continue')], 'First hands on it wins.', 'Getting to the crate before the others.', 'urgent');
+    }
+    const sore = near.filter((p) => p.d < 20 && !p.mine && (p.trust < -45 || /killed/.test(p.wrongs))).sort((x, y) => x.trust - y.trust)[0];
+    if (sore && s.health > 55 && s.food > 20) {
+      const helpers = near.filter((p) => p.mine && p.d < 14).length, nerve = sore.odds * (1 + helpers * 0.5) * (sore.asleep ? 1.6 : 1);
+      if (nerve > 1.25 - T.fury * 0.6 && chance(r, 0.2 + T.fury * 0.35 + (1 - T.forgive) * 0.25 + edge * 0.08)) return done([st('attack', sore.id, '', lethal(sore) || (edge ? 'take' : ''), sore.asleep ? '' : /killed/.test(sore.wrongs) ? 'This is for the one you killed.' : pick(r, ['You took from me. This is the price.', 'I have been waiting for this.']))], `${sore.name} should not get to walk past me smiling.`, 'Settling what is owed.', 'vengeful');
+    }
+    if (edge && want) {
+      const prey = near.filter((p) => p.d < 24 && !p.mine && p.trust < 30 && meal(p) > 25).map((p) => ({ p, v: meal(p) * Math.min(2, p.odds) * (p.asleep ? 1.5 : 1) })).sort((x, y) => y.v - x.v)[0]?.p;
+      if (prey && prey.odds > 1.2 - T.fury * 0.3 && chance(r, (s.food < 35 ? 0.35 : 0.1) + T.greed * 0.25 + T.fury * 0.2)) return prey.asleep
+        ? done([st('steal', prey.id)], `${prey.name} is asleep, and I am hungry.`, 'Nobody is watching.', 'sly')
+        : done([st('rob', prey.id, `${EDIBLE.filter((k) => prey.carrying.includes(k)).map((k) => `${Math.min(8, Number(prey.carrying.match(new RegExp(`(\\d+) ${k}`))?.[1] ?? 1))} ${k}`).join(', ')}`, '', pick(r, ['Your food, or your teeth.', 'Put it on the ground and walk away.', 'I am not asking twice.']))], `${prey.name} is weaker than I am, and I have to eat.`, 'Taking what I need.', 'hard');
+    }
+    const theirs = o.places.find((b) => !b.mayUse && b.owner && FLAME.has(b.kind) && !b.burning && b.d < 45 && trust(b.owner) < -55);
+    if (theirs && edge && T.fury > 0.5 && n('wood') && o.weather !== 'rain' && o.weather !== 'storm' && o.night && chance(r, 0.4)) return done([st('burn', theirs.id), st('flee', theirs.owner!)], `Let ${theirs.ownerName} find out what it is to have nothing.`, 'Paying them back.', 'cold');
+    if (edge && (!s.arm || s.arm === 'tool') && s.food > 30 && (o.day > 1 || T.fury > 0.55 || near.some((p) => p.arm && p.trust < 0))) {
+      const kiln = o.places.some((b) => b.kind === 'workshop' && b.done && b.d < 50); if (kiln && n('ore') >= 3 && n('wood')) return done([st('craft', 'blade', '1')], 'Something with an edge.', 'I want to be the one they are afraid of.', 'grim');
+      if (n('wood') >= 3 && n('stone') >= 1) return done([st('craft', 'spear', '1')], 'I will sleep better with this beside me.', 'Arming myself.', 'wary');
+      const w0 = nodeOf('wood', 3), s0 = nodeOf('stone', 1); if (w0 && s0 && w0.d + s0.d < 90 && s.room > 4) return done([...(n('stone') ? [] : [st('gather', s0.id, '1 stone')]), ...(n('wood') >= 3 ? [] : [st('gather', w0.id, `${3 - n('wood')} wood`)]), st('craft', 'spear', '1')], 'Empty hands are an invitation.', 'Arming myself.', 'wary');
+    }
+  }
 
   // ── staying alive
   const getFood = (): ActionStep[] | null => {
@@ -128,8 +181,8 @@ export function offlineMind(model: string, o: Observation): MindDecision {
   if (late) return done([st('wait', '', '', '3')], 'I cannot sleep. The stars are very clear.', 'Waiting for morning.', 'restless');
 
   const foe = near.find((p) => p.trust < -40 && p.d < 20);
+  if (foe && foe.odds < 0.6 && !foe.mine && foe.d < 10 && chance(r, 0.4)) return done([st('flee', foe.id)], `Not alone with ${foe.name}.`, 'Keeping out of reach.', 'afraid');
   if (foe && chance(r, 0.5)) {
-    if (T.forgive < 0.35 && s.health > 70 && foe.trust < -60) return done([st('say', foe.id, '', '', 'You took from me. This is the price.'), st('attack', foe.id)], `${foe.name} should not get to walk past me smiling.`, 'Settling what is owed.', 'vengeful');
     if (T.civic > 0.5 && foe.mine) return done([st('propose', 'expel', '', foe.id, `${foe.name} has wronged us.`)], 'We cannot live beside this.', `${foe.name} broke our trust.`, 'grim');
     const ally = near.find((p) => p.trust > 5); if (ally) return done([st('say', ally.id, '', '', `Watch ${foe.name}. ${foe.view ? `They are ${foe.view}.` : 'I do not trust them.'}`)], 'Others should know.', `Warning ${ally.name} about ${foe.name}.`, 'bitter');
   }
@@ -137,9 +190,9 @@ export function offlineMind(model: string, o: Observation): MindDecision {
   const owe = o.pledges.find((p) => p.from === o.id); if (owe && has(inv, owe.left) && T.greed < 0.75) return done([st('give', owe.to, bagText(owe.left), '', 'As I promised.')], 'A debt is a stone in the shoe.', `I owe ${owe.toName}.`, 'dutiful');
   const pal = near.filter((p) => p.d < 30 && p.trust > -15).sort((a, b) => b.trust - a.trust)[0];
   const weak = near.find((p) => p.condition && p.d < 28 && p.trust > -20), sp = EDIBLE.find((k) => n(k) >= 6);
-  if (weak && sp && T.greed < 0.55) return done([st('give', weak.id, `3 ${sp}`, '', 'You look like you need this.')], `${weak.name} will not last like that.`, 'I have more than I need.', 'concerned');
+  if (weak && sp && T.greed < 0.55 - edge * 0.15) return done([st('give', weak.id, `3 ${sp}`, '', 'You look like you need this.')], `${weak.name} will not last like that.`, 'I have more than I need.', 'concerned');
   if (weak?.condition === 'sick' && n('herbs') && T.greed < 0.6) return done([st('heal', weak.id)], `If ${weak.name} stays sick we all will.`, 'Herbs are for using.', 'concerned');
-  if (T.civic > 0.45 && !o.community && pal && pal.trust > 5 && o.day >= 2 && !pal.community && chance(r, 0.6)) { const nm = pick(r, ['Hearthmoor', 'Saltreach', 'Amberfold', 'Low Haven', 'Stillwater', 'Thornby', 'Eastlight', 'Greywold']); return done([st('found', '', '', pick(r, ['We share food in winter and nobody sleeps cold.', 'Work is shared, and so is the harvest.', 'Each keeps their own, and none takes without asking.']), nm), st('invite', pal.id, '', '', 'Will you help me make something that lasts?')], 'We are stronger as a we.', `${pal.name} and I could start something.`, 'inspired'); }
+  if (T.civic > 0.45 && !o.community && pal && pal.trust > (edge ? 0 : 5) && o.day >= 2 - (edge ? 1 : 0) && !pal.community && chance(r, 0.6)) { const nm = pick(r, ['Hearthmoor', 'Saltreach', 'Amberfold', 'Low Haven', 'Stillwater', 'Thornby', 'Eastlight', 'Greywold']); return done([st('found', '', '', pick(r, edge ? ['Touch one of us and you fight all of us.', 'We eat together and we stand watch together.', 'What we take, we share.'] : ['We share food in winter and nobody sleeps cold.', 'Work is shared, and so is the harvest.', 'Each keeps their own, and none takes without asking.']), nm), st('invite', pal.id, '', '', edge ? 'Alone we get picked off. Stand with me.' : 'Will you help me make something that lasts?')], 'We are stronger as a we.', `${pal.name} and I could start something.`, 'inspired'); }
   if (o.community && T.social > 0.4) { const out = near.find((p) => !p.mine && p.trust > 0 && p.d < 25 && !p.community); if (out && chance(r, 0.4)) return done([st('invite', out.id, '', '', `There is room for you in ${o.community.name}.`)], `${out.name} would be better with us than against us.`, 'Growing the community.', 'welcoming'); }
   if (o.community && T.civic > 0.5 && o.community.members.length > 1 && !o.proposals.length && chance(r, 0.16)) {
     const have = o.community.laws.map((l) => l.text), laws = ['No one takes from the store without telling the others.', 'Leave a third of every thicket standing.', 'Whoever feeds the fire at night eats first.', 'A promise broken twice is a place lost.', 'No blood is shed within sight of the hearth.'].filter((l) => !have.includes(l));

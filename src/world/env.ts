@@ -6,15 +6,15 @@ import { getTerrain, type Terrain } from '@/sim/terrain';
 const C = (h: string) => new THREE.Color(h);
 /** Sky keyed by time of day. Everything lit in the scene, and the interface accent, comes from this one table. */
 const KEYS: { t: number; top: THREE.Color; hor: THREE.Color; sun: THREE.Color; si: number; amb: THREE.Color; gnd: THREE.Color; ai: number; ui: THREE.Color }[] = [
-  { t: 0.0,  top: C('#070d1f'), hor: C('#142443'), sun: C('#8fb0ff'), si: 1.7, amb: C('#4a66a6'), gnd: C('#22304e'), ai: 1.55, ui: C('#a9bdf5') },
-  { t: 0.17, top: C('#0c1530'), hor: C('#2b3560'), sun: C('#93aef5'), si: 1.4,  amb: C('#5068a4'), gnd: C('#263150'), ai: 1.5, ui: C('#b3bdf0') },
+  { t: 0.0,  top: C('#080c16'), hor: C('#17202f'), sun: C('#a9bbdb'), si: 1.9, amb: C('#5c6f92'), gnd: C('#343c4b'), ai: 2.1, ui: C('#a9bdf5') },
+  { t: 0.17, top: C('#0d1422'), hor: C('#2b3347'), sun: C('#a6b6d8'), si: 1.7,  amb: C('#5f7092'), gnd: C('#343b4a'), ai: 1.95, ui: C('#b3bdf0') },
   { t: 0.225, top: C('#36507f'), hor: C('#f0a184'), sun: C('#ff9c68'), si: 1.5, amb: C('#8e86ad'), gnd: C('#4c4450'), ai: 1.15, ui: C('#f4b49c') },
   { t: 0.3,  top: C('#4a86bd'), hor: C('#f1d3b0'), sun: C('#ffd3a0'), si: 2.9,  amb: C('#a3bcd8'), gnd: C('#6c6a58'), ai: 1.25, ui: C('#f3d3ae') },
   { t: 0.5,  top: C('#3f86c6'), hor: C('#bfdcea'), sun: C('#fff0d6'), si: 3.5,  amb: C('#b3d0ea'), gnd: C('#7b7a5e'), ai: 1.35, ui: C('#f0e3c4') },
   { t: 0.68, top: C('#4580b8'), hor: C('#ecd3ac'), sun: C('#ffdca6'), si: 3.1,  amb: C('#a9bfd8'), gnd: C('#746c55'), ai: 1.25, ui: C('#f3d9ac') },
-  { t: 0.775, top: C('#39487c'), hor: C('#f5895c'), sun: C('#ff8a4c'), si: 2.0, amb: C('#8f7fa8'), gnd: C('#51424e'), ai: 1.1, ui: C('#f5a887') },
-  { t: 0.83, top: C('#141c3f'), hor: C('#4c3f6c'), sun: C('#8ea6f0'), si: 1.2, amb: C('#5563a0'), gnd: C('#2a2f4c'), ai: 1.4, ui: C('#c0b2ec') },
-  { t: 1.0,  top: C('#070d1f'), hor: C('#142443'), sun: C('#8fb0ff'), si: 1.7, amb: C('#4a66a6'), gnd: C('#22304e'), ai: 1.55, ui: C('#a9bdf5') },
+  { t: 0.775, top: C('#39487c'), hor: C('#e08a63'), sun: C('#ff9a62'), si: 2.0, amb: C('#8f7fa8'), gnd: C('#51424e'), ai: 1.1, ui: C('#f5a887') },
+  { t: 0.83, top: C('#141a2d'), hor: C('#453f56'), sun: C('#a3b1d6'), si: 1.45, amb: C('#5f6b8e'), gnd: C('#343847'), ai: 1.8, ui: C('#c0b2ec') },
+  { t: 1.0,  top: C('#080c16'), hor: C('#17202f'), sun: C('#a9bbdb'), si: 1.9, amb: C('#5c6f92'), gnd: C('#343c4b'), ai: 2.1, ui: C('#a9bdf5') },
 ];
 
 export const env = {
@@ -25,7 +25,7 @@ export const env = {
 };
 /** Shared by every patched material, so one write per frame updates the whole world. */
 export const U = {
-  uTime: { value: 0 }, uSnow: { value: 0 }, uAutumn: { value: 0 }, uSpring: { value: 0 }, uWet: { value: 0 }, uWind: { value: 1 }, uNight: { value: 0 }, uCloud: { value: 0.35 },
+  uTime: { value: 0 }, uSnow: { value: 0 }, uAutumn: { value: 0 }, uSpring: { value: 0 }, uWet: { value: 0 }, uWind: { value: 1 }, uNight: { value: 0 }, uCloud: { value: 0.35 }, uNear: { value: 0 },
   uCenter: { value: new THREE.Vector2(80, 80) }, uHeight: { value: null as THREE.Texture | null }, uWear: { value: null as THREE.DataTexture | null },
   uSunCol: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uTop: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
 };
@@ -57,7 +57,7 @@ export function updateEnv(dt: number) {
   // By day the sun crosses the sky; by night the same lamp stands in for the moon.
   const day = tod > DAWN - 0.012 && tod < DUSK + 0.012, p = day ? (tod - DAWN) / (DUSK - DAWN) : ((tod - DUSK + 1) % 1) / (1 - DUSK + DAWN);
   const an = Math.PI * Math.min(0.94, Math.max(0.06, p)); env.sunDir.set(Math.cos(an) * 0.86, Math.sin(an) * (day ? 0.95 : 0.8) + 0.16, 0.42).normalize();
-  U.uTime.value = env.time; U.uSnow.value = env.snow; U.uAutumn.value = env.autumn; U.uSpring.value = env.spring; U.uWet.value = env.rain; U.uWind.value = 0.6 + env.rain * 1.6 + o * 0.4; U.uNight.value = env.night; U.uCloud.value = 0.3 * (1 - o) * (1 - env.night * 0.7);
+  U.uTime.value = env.time; U.uNear.value = env.camDist < 32 ? env.camDist : 0; U.uSnow.value = env.snow; U.uAutumn.value = env.autumn; U.uSpring.value = env.spring; U.uWet.value = env.rain; U.uWind.value = 0.6 + env.rain * 1.6 + o * 0.4; U.uNight.value = env.night; U.uCloud.value = 0.3 * (1 - o) * (1 - env.night * 0.7);
   U.uSunCol.value.copy(env.sun).multiplyScalar(env.si / 3); U.uHor.value.copy(env.hor); U.uTop.value.copy(env.top); U.uSunDir.value.copy(env.sunDir);
   if (typeof document !== 'undefined' && ++env.frame % 30 === 0) document.documentElement.style.setProperty('--sky', `#${env.ui.getHexString()}`);
 }
@@ -107,9 +107,9 @@ float fbm2(vec2 p){ return vn(p)*.55+vn(p*2.07+3.1)*.29+vn(p*4.3+7.7)*.16; }
 float cloudShade(vec2 p, float t){ return smoothstep(.46,.68,fbm2(p*.018+vec2(t*.012,t*.006))); }
 vec3 grassTint(vec2 p, float m, float autumn, float spring){
   float a=fbm2(p*.055), b=vn(p*.4);
-  vec3 lush=vec3(.205,.345,.105), dry=vec3(.40,.415,.15), deep=vec3(.105,.245,.12);
+  vec3 lush=vec3(.175,.262,.092), dry=vec3(.345,.332,.155), deep=vec3(.092,.178,.082);
   vec3 c=mix(dry,lush,smoothstep(.28,.66,m*.6+a*.5)); c=mix(c,deep,smoothstep(.58,.86,m)*.6); c*=.88+b*.26;
-  c=mix(c,mix(vec3(.50,.36,.12),vec3(.38,.30,.12),a),autumn*.62); c=mix(c,c*vec3(.96,1.1,.92)+vec3(.0,.012,.0),spring*.6); return c; }
+  c=mix(c,mix(vec3(.50,.36,.12),vec3(.38,.30,.12),a),autumn*.62); c=mix(c,c*vec3(.97,1.08,.94)+vec3(.0,.008,.0),spring*.6); return c; }
 `;
 /** Patch a built-in material: shared uniforms plus snippets at known chunks. */
 export function patch(m: THREE.Material, key: string, f: (s: THREE.WebGLProgramParametersWithUniforms) => void) {

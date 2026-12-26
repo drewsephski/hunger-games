@@ -3,7 +3,7 @@ import { ITEMS, type Bag, type Item } from './types';
 
 export const VERBS = [
   'go', 'explore', 'gather', 'build', 'help', 'tend', 'craft', 'store', 'take', 'stoke', 'sleep', 'wait',
-  'say', 'give', 'offer', 'accept', 'decline', 'promise', 'share_map', 'heal', 'steal', 'attack', 'demolish',
+  'say', 'give', 'offer', 'accept', 'decline', 'promise', 'share_map', 'heal', 'steal', 'rob', 'attack', 'flee', 'yield', 'demolish', 'burn',
   'found', 'invite', 'leave', 'propose', 'vote', 'inscribe', 'access', 'continue',
 ] as const;
 export type Verb = (typeof VERBS)[number];
@@ -38,7 +38,9 @@ export const DecisionSchema = z.object({
 });
 export type MindDecision = z.infer<typeof DecisionSchema>;
 
-const ALIAS: Record<string, Item> = { berry: 'berries', fishes: 'fish', grains: 'grain', wheat: 'grain', loaf: 'bread', loaves: 'bread', breads: 'bread', log: 'wood', logs: 'wood', timber: 'wood', stones: 'stone', rock: 'stone', rocks: 'stone', ores: 'ore', tools: 'tool', herb: 'herbs', ambers: 'amber' };
+const ALIAS: Record<string, Item> = { berry: 'berries', fishes: 'fish', grains: 'grain', wheat: 'grain', loaf: 'bread', loaves: 'bread', breads: 'bread', log: 'wood', logs: 'wood', timber: 'wood', stones: 'stone', rock: 'stone', rocks: 'stone', ores: 'ore', tools: 'tool', herb: 'herbs', ambers: 'amber', spears: 'spear', blades: 'blade', knife: 'blade', sword: 'blade' };
+/** Words weaker models reach for, and the verb they plainly mean. */
+const SAID: Record<string, Verb> = { fight: 'attack', kill: 'attack', threaten: 'rob', demand: 'rob', run: 'flee', escape: 'flee', surrender: 'yield', submit: 'yield', ignite: 'burn', torch: 'burn', loot: 'take', defend: 'attack' };
 
 /** "6 wood, 2 stone" → { wood: 6, stone: 2 }. Unknown words are ignored; quantities are whole and positive. */
 export function parseBag(s: string): Bag {
@@ -65,9 +67,9 @@ export function sanitize(raw: unknown): MindDecision | null {
   const plan: ActionStep[] = [];
   for (const s of Array.isArray(r.plan) ? r.plan.slice(0, 6) : []) {
     const o = (s ?? {}) as Record<string, unknown>;
-    const verb = clip(o.do, 20).toLowerCase();
+    const said = clip(o.do, 20).toLowerCase(), verb = SAID[said] ?? said;
     if (!(VERBS as readonly string[]).includes(verb)) continue;
-    plan.push({ do: verb as Verb, target: clip(o.target, 60), items: clip(o.items, 80), for: clip(o.for, 160), text: clip(o.text, 320) });
+    plan.push({ do: verb as Verb, target: clip(o.target, 60), items: clip(o.items, 80), for: said === 'kill' ? 'kill' : clip(o.for, 160), text: clip(o.text, 320) });
   }
   if (!plan.length) return null;
   const feelings = (Array.isArray(r.feelings) ? r.feelings.slice(0, 6) : []).map((f) => {

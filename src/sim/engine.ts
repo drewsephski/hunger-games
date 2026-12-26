@@ -1,5 +1,5 @@
 import {
-  BUILDS, CARRY, DAWN, DAY, DAYS_PER_SEASON, DUSK, EDIBLE, FALLBACK_NAMES, NODES, NUTRITION, SEASONS, SEASON_GROWTH, SEEN_N, SIGHT, SIZE, SPOIL, VALUE,
+  ARMS, BUILDS, CARRY, DAWN, DAY, DAYS_PER_SEASON, DUSK, EDIBLE, FALLBACK_NAMES, NODES, NUTRITION, PLENTY, SEASONS, SEASON_GROWTH, SEEN_N, SIGHT, SIZE, SPOIL, STOCK, VALUE,
   dayOf, isNight, timeOfDay, type Buildable,
 } from './config';
 import { chance, hashString, int, next, pick, range } from './rng';
@@ -24,7 +24,14 @@ export const beds = (s: Structure) => (s.done && s.kind !== 'grave' && s.kind !=
 export const storageOf = (s: Structure) => (s.kind === 'cache' || s.kind === 'grave' ? 999 : BUILDS[s.kind].storage);
 export const sizeOf = (s: Structure) => (s.kind === 'cache' || s.kind === 'grave' ? 0.8 : BUILDS[s.kind].size);
 
-const blankStats = (): AgentStats => ({ gathered: 0, crafted: 0, built: 0, harvested: 0, labour: 0, gifts: 0, giftValue: 0, received: 0, trades: 0, tradeValue: 0, promises: 0, kept: 0, broken: 0, thefts: 0, attacks: 0, heals: 0, words: 0, talks: 0, partners: [], steps: 0, stepsOk: 0, laws: 0, votes: 0, explored: 0, walked: 0, taught: 0 });
+/** The best thing to hand in a fight. */
+export const armOf = (a: Agent) => ARMS.find((x) => !x.item || (a.inv[x.item] ?? 0) >= 1)!;
+/** A rough measure of how dangerous someone is right now: weapon, skill, health, wounds, hunger. */
+export const powerOf = (a: Agent) => armOf(a).power * (0.75 + 0.6 * (a.might ?? 0)) * (0.35 + 0.0065 * a.health) * (1 - (a.wound ?? 0) / 250) * (a.food < 10 ? 0.8 : 1) * (a.sleeping ? 0.3 : 1);
+const FLAMMABLE: StructureKind[] = ['hut', 'house', 'storehouse', 'workshop', 'hall', 'dock', 'farm', 'sign', 'tower'];
+const RESOLVE = new Set(['attack', 'flee', 'yield', 'go', 'explore', 'rob', 'heal']);
+
+const blankStats = (): AgentStats => ({ gathered: 0, crafted: 0, built: 0, harvested: 0, labour: 0, gifts: 0, giftValue: 0, received: 0, trades: 0, tradeValue: 0, promises: 0, kept: 0, broken: 0, thefts: 0, attacks: 0, heals: 0, words: 0, talks: 0, partners: [], steps: 0, stepsOk: 0, laws: 0, votes: 0, explored: 0, walked: 0, taught: 0, kills: 0, robberies: 0, fires: 0, blows: 0 });
 const idle = (): Agent['act'] => ({ kind: 'idle', label: 'looking around', t: 0, n: 0, path: null, pi: 0, goal: null, ref: null, stuck: 0 });
 
 const DIRS: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0], northeast: [0.7, -0.7], northwest: [-0.7, -0.7], southeast: [0.7, 0.7], southwest: [-0.7, 0.7] };
@@ -51,7 +58,8 @@ export class Sim {
       events: [], samples: [], inputs: [], wear: new Uint8Array(SIZE * SIZE), scorch: [], arrivalsCount: 0,
     };
     const sim = new Sim(w);
-    const S = terrain.start, n = genesis.roster.length;
+    const S = terrain.start, n = genesis.roster.length, C = genesis.conflict ?? 0;
+    if (C) for (const k of Object.values(w.nodes)) if (k.kind === 'thicket' || k.kind === 'shoal') { k.max = Math.max(6, Math.round(k.max * STOCK[C])); k.amount = k.max; }
     genesis.roster.forEach((r, i) => {
       let a = (i / n) * Math.PI * 2, d = 4.5, cx = S.x, cz = S.z;
       if (genesis.start === 'scattered') d = 26;
@@ -59,6 +67,8 @@ export class Sim {
       const p = sim.standable(cx + Math.cos(a) * d, cz + Math.sin(a) * d);
       sim.spawn(r.model, p.x, p.z, r.name);
     });
+    // A hoard in the middle, the same distance from everyone, and not enough of it.
+    if (C) { const s = sim.place('cache', S.x, S.z, null); s.done = true; s.progress = 1; s.name = 'the hoard'; s.store = C === 2 ? { bread: 14, spear: 3, blade: 1, herbs: 4, tool: 1 } : { bread: 12, spear: 2, herbs: 3, tool: 1 }; for (const a of sim.living) a.known.places[s.id] = w.t; }
     for (const a of sim.living) sim.look(a);
     sim.sample();
     return sim;
@@ -119,6 +129,9 @@ export class Sim {
       a.memories.splice(worst < 0 ? 0 : worst, 1);
     }
   }
+  /** What the gut does before the mind has a say. Minds may set their own trust again at any time. */
+  private sour(a: Agent, id: string, by: number, view = '') { if (a.id === id) return; const r = (a.regard[id] ??= { trust: 0, view: '', met: this.w.t, last: this.w.t }); r.trust = Math.max(-100, Math.min(100, Math.round(r.trust + by))); if (view && !r.view) r.view = view; r.last = this.w.t; }
+  private wrong(a: Agent, id: string) { const all = (a.wrongs ??= {}), x = (all[id] ??= { hits: 0, thefts: 0, fires: 0, killed: [], t: 0 }); x.t = this.w.t; return x; }
   poke(a: Agent, kind: TriggerKind, text: string, urgent = false) {
     if (!a.alive) return;
     if (a.triggers.length > 8) a.triggers.shift();
@@ -140,12 +153,12 @@ export class Sim {
       id, name: name || (free.length ? free[hashString(w.genesis.seed + id) % free.length] : `Soul ${w.order.length + 1}`), model, provisional: !name,
       alive: true, born: w.t, died: null, cause: '', x, z, heading: range(rng, 0, 6.28),
       look: { skin: int(rng, 0, 5), hair: int(rng, 0, 6), style: int(rng, 0, 3), height: range(rng, 0.92, 1.08) },
-      food: 72, energy: 88, warmth: 92, health: 100, sick: false, inv: { berries: 4, wood: 2 }, toolUses: 0,
+      food: 72, energy: 88, warmth: 92, health: 100, sick: false, inv: w.genesis.conflict === 2 ? { berries: 3, wood: 1 } : { berries: 4, wood: 2 }, toolUses: 0,
       skills: { gathering: 0, fishing: 0, farming: 0, building: 0, crafting: 0 },
       plan: [], decisionId: null, results: [], act: idle(), sleeping: false, chat: 0, home: null, community: null,
       ambition: '', creed: '', mood: 'new to the world', regard: {}, memories: [], heard: [],
       known: { nodes: {}, places: {}, people: {}, seen: new Array(SEEN_N * SEEN_N).fill(0) },
-      triggers: [], awaiting: false, lastAsk: -9999, asks: 0, lastDiaryDay: dayOf(w.t), rng, stats: blankStats(),
+      triggers: [], awaiting: false, lastAsk: -9999, asks: 0, lastDiaryDay: dayOf(w.t), rng, stats: blankStats(), wound: 0, might: range(rng, 0.02, 0.24), shaken: 0, foe: null, demand: null, wrongs: {},
     };
     w.agents[id] = a; w.order.push(id);
     this.poke(a, 'awakening', 'You have just opened your eyes on this island for the first time.', true);
@@ -159,7 +172,8 @@ export class Sim {
     if (!a.alive || a.awaiting) return null;
     const since = this.w.t - a.lastAsk;
     const urgent = a.triggers.find((t) => t.urgent);
-    if (a.sleeping) return urgent && (urgent.kind === 'attacked' || urgent.kind === 'voice') && since > 40 ? 0 : null;
+    if (a.sleeping) return urgent && (urgent.kind === 'attacked' || urgent.kind === 'threatened' || urgent.kind === 'voice') && since > 40 ? 0 : null;
+    if (urgent && (urgent.kind === 'attacked' || urgent.kind === 'threatened') && since > 18) return 0;
     if (urgent && since > 45) return urgent.kind === 'attacked' ? 0 : 1;
     if (!a.plan.length && since > 50) return 2;
     return null;
@@ -240,6 +254,7 @@ export class Sim {
       this.lightning(g.x, g.z, false);
     }
     for (const s of Object.values(w.structures)) if (s.fuel > 0) s.fuel = Math.max(0, s.fuel - (w.weather === 'rain' || w.weather === 'storm' ? 1.4 : 1));
+    this.blaze();
     for (const id of w.order) { const a = w.agents[id]; if (a.alive) this.live(a); }
   }
   private live(a: Agent) {
@@ -250,6 +265,8 @@ export class Sim {
     if (a.chat > 0) a.chat = Math.max(0, a.chat - 1 / 260);
     const holding = a.awaiting && w.t - a.lastAsk < 70 && a.plan.length > 0 && !a.sleeping && a.act.kind !== 'walk';
     if (holding) return;
+    // Nobody picks berries while someone is swinging at them: they stand and hit back until they have decided otherwise.
+    if (a.foe && w.t - a.foe.t < 14 && !a.sleeping && ((a.awaiting && w.t - a.lastAsk < 120) || (a.plan[0] && !RESOLVE.has(a.plan[0].do)))) return;
     const s = a.plan[0];
     if (!s) {
       a.act.kind = a.awaiting ? 'think' : 'idle'; a.act.label = a.awaiting ? 'thinking' : 'looking around';
@@ -274,14 +291,17 @@ export class Sim {
   private body(a: Agent) {
     const h = this.w.genesis.harshness;
     a.food = Math.max(0, a.food - ((a.sleeping ? 36 : 88) * h) / DAY);
-    a.energy = Math.max(0, Math.min(100, a.energy + (a.sleeping ? 100 / 600 : -(a.act.kind === 'idle' || a.act.kind === 'think' ? 44 : 66) / DAY)));
+    const wound = a.wound ?? 0, shaken = a.shaken ?? 0;
+    if (shaken > 0) a.shaken = Math.max(0, shaken - 42 / DAY);
+    if (wound > 0) { a.wound = Math.max(0, wound - (a.sleeping ? 80 : 36) / DAY); if (wound > 45 && !a.sick && chance(this.w.rng, 0.3 / DAY)) this.infect(a, true); }
+    a.energy = Math.max(0, Math.min(100, a.energy + (a.sleeping ? 100 / 600 : -(1 + shaken / 180) * (a.act.kind === 'idle' || a.act.kind === 'think' ? 44 : 66) / DAY)));
     const cold = this.cold(), warm = this.warmSpot(a);
     if (warm) a.warmth = Math.min(100, a.warmth + (warm === 'fire' ? 0.3 : 0.22));
     else if (cold > 0) a.warmth = Math.max(0, a.warmth - (cold * 135) / DAY);
     else a.warmth = Math.min(100, a.warmth + 0.12);
     if (a.food < 42 && (a.act.t % 12 === 0 || a.food < 5)) this.eat(a);
     let dh = 0;
-    if (a.food <= 0) dh -= 46; if (a.warmth <= 0) dh -= 62; if (a.sick) dh -= 34;
+    if (a.food <= 0) dh -= 46; if (a.warmth <= 0) dh -= 62; if (a.sick) dh -= 34; if (wound > 20) dh -= wound * 0.5;
     if (dh === 0 && a.food > 25 && a.warmth > 25) dh = a.sleeping ? 40 : 14;
     const before = a.health;
     a.health = Math.min(100, a.health + dh / DAY);
@@ -297,7 +317,8 @@ export class Sim {
       a.plan.unshift({ do: 'sleep', target: 'here', items: '', for: '', text: '', did: a.decisionId ?? '', n: -1 }); a.act = idle();
       this.remember(a, 'I collapsed from exhaustion.', 4);
     }
-    if (a.health <= 0) this.die(a, a.sick ? 'sickness' : a.warmth <= 0 && a.food <= 0 ? 'cold and hunger' : a.warmth <= 0 ? 'the cold' : a.food <= 0 ? 'hunger' : 'their wounds');
+    const killer = a.lastHurt && this.w.t - a.lastHurt.t < DAY && wound > 20 && a.food > 0 && a.warmth > 0 ? this.w.agents[a.lastHurt.by] : undefined;
+    if (a.health <= 0) this.die(a, killer ? `wounds from ${killer.name}` : a.sick ? 'sickness' : a.warmth <= 0 && a.food <= 0 ? 'cold and hunger' : a.warmth <= 0 ? 'the cold' : a.food <= 0 ? 'hunger' : 'their wounds', killer);
   }
   private eat(a: Agent) {
     let from: Bag | null = EDIBLE.some((k) => (a.inv[k] ?? 0) >= 1) ? a.inv : null;
@@ -306,9 +327,44 @@ export class Sim {
     const k = EDIBLE.find((f) => (from[f] ?? 0) >= 1)!;
     add(from, k, -1); a.food = Math.min(100, a.food + NUTRITION[k]!);
   }
-  infect(a: Agent) { if (a.sick || !a.alive) return; a.sick = true; this.remember(a, 'I have fallen sick. Herbs might cure it.', 5); this.event('sick', [a.id], a, `${a.name} falls sick`, 2); this.poke(a, 'crisis', 'You have fallen sick. Without herbs it may kill you, and it spreads to people close by.', true); }
-  hurt(a: Agent, n: number, cause: string) { if (!a.alive) return; a.health -= n; if (a.health <= 0) this.die(a, cause); }
-  die(a: Agent, cause: string) {
+  infect(a: Agent, fromWound = false) { if (a.sick || !a.alive) return; a.sick = true; this.remember(a, `${fromWound ? 'My wound has turned bad.' : 'I have fallen sick.'} Herbs might cure it.`, 5); this.event('sick', [a.id], a, `${a.name} falls sick`, 2); this.poke(a, 'crisis', 'You have fallen sick. Without herbs it may kill you, and it spreads to people close by.', true); }
+  hurt(a: Agent, n: number, cause: string, by?: Agent) { if (!a.alive) return; a.health -= n; if (a.health <= 0) this.die(a, cause, by); }
+  private bleed(p: { x: number; z: number }, r: number) { const B = (this.w.blood ??= []); B.push({ x: p.x + range(this.w.rng, -0.4, 0.4), z: p.z + range(this.w.rng, -0.4, 0.4), r, t: this.w.t }); if (B.length > 90) B.shift(); }
+  /** One blow. Returns the damage done, 0 for a miss. */
+  private strike(a: Agent, o: Agent, reflex = false): number {
+    const w = this.w, arm = armOf(a), asleep = o.sleeping, running = o.act.kind === 'walk';
+    a.foe = { id: o.id, t: w.t }; if (!o.foe || w.t - o.foe.t > 30 || !w.agents[o.foe.id]?.alive) o.foe = { id: a.id, t: w.t }; else o.foe.t = w.t;
+    this.face(a, o); a.stats.blows = (a.stats.blows ?? 0) + 1; a.might = (a.might ?? 0) + (1 - (a.might ?? 0)) * 0.012; a.energy = Math.max(0, a.energy - 0.35);
+    const p = asleep ? 0.98 : 0.6 + arm.hit + 0.25 * ((a.might ?? 0) - (o.might ?? 0)) - (running ? 0.12 : 0) - (reflex ? 0.08 : 0) - (a.wound ?? 0) / 400;
+    let dmg = 0;
+    if (chance(w.rng, p)) {
+      dmg = range(w.rng, arm.dmg[0], arm.dmg[1]) * (0.85 + 0.45 * (a.might ?? 0)) * (0.6 + 0.004 * a.health) * (asleep ? 1.6 : 1);
+      o.wound = Math.min(100, (o.wound ?? 0) + dmg * (arm.item ? 0.85 : 0.3)); o.lastHurt = { by: a.id, with: arm.item ?? 'bare hands', t: w.t }; if (!reflex) this.wrong(o, a.id).hits++;
+      if (arm.item || dmg > 9) this.bleed(o, 0.3 + dmg / 45);
+      if (arm.item && chance(w.rng, arm.breaks)) { add(a.inv, arm.item, -1); this.remember(a, `My ${arm.item} broke in the fight.`, 3); }
+    }
+    const H = (w.hits ??= []); H.push({ t: w.t, x: o.x, z: o.z, by: a.id, to: o.id, dmg, arm: arm.item ?? '' }); if (H.length > 30) H.shift();
+    if (dmg) this.hurt(o, dmg, `wounds from ${a.name}`, a);
+    return dmg;
+  }
+  private blaze() {
+    const w = this.w, wet = w.weather === 'rain' || w.weather === 'storm' || w.weather === 'snow';
+    for (const b of Object.values(w.structures)) if (b.burning) {
+      b.burning -= 1; if (wet && b.burning > 20 && chance(w.rng, 0.012)) { b.burning = undefined; this.event('fire', [], b, `The rain puts out the burning ${b.kind}`, 1); continue; }
+      if (b.burning % 40 === 0) {
+        for (const o of Object.values(w.structures)) if (o !== b && o.done && !o.burning && FLAMMABLE.includes(o.kind) && dist(o, b) < sizeOf(o) + sizeOf(b) + 2 && !wet && chance(w.rng, 0.12)) { o.burning = 170; o.litBy = b.litBy; this.event('fire', o.owner ? [o.owner] : [], o, `The fire spreads to ${o.owner ? `${this.nameOf(o.owner)}'s` : 'a'} ${o.kind}`, 2); }
+        for (const o of this.living) if (dist(o, b) < sizeOf(b) + 0.4) { o.sleeping = false; const by = b.litBy ? w.agents[b.litBy] : undefined; if (o.id !== b.litBy) { this.poke(o, 'attacked', `The ${b.kind} you are in is on fire! Get out, or put it out with "help" and target ${b.id}.`, true); } this.hurt(o, 9, 'fire', by); }
+      }
+      if (b.burning > 0) continue;
+      for (const [k, n] of entries(b.store)) add(b.store, k, -Math.ceil(n * 0.65));
+      const o = b.owner ? w.agents[b.owner] : null; w.scorch.push({ x: b.x, z: b.z, r: sizeOf(b) + 1, t: w.t - DAY }); if (w.scorch.length > 24) w.scorch.shift();
+      this.event('fire', o ? [o.id] : [], b, `${o ? `${o.name}'s` : 'The'} ${b.kind} burns to the ground`, 3);
+      if (o?.alive) { this.remember(o, `My ${b.kind} burnt to the ground.`, 9, b.litBy && o.wrongs?.[b.litBy]?.fires ? [b.litBy] : []); this.poke(o, 'crisis', `Your ${b.kind} has burnt to the ground.`, true); }
+      this.ruin(b);
+    }
+  }
+  die(a: Agent, cause: string, by?: Agent) {
+    const armed = by ? armOf(by).item : null; if (by === a) by = undefined;
     const w = this.w;
     a.alive = false; a.died = w.t; a.cause = cause; a.health = 0; a.awaiting = false; a.sleeping = false;
     for (const s of a.plan) this.finish(a, s, 'dropped', 'died', false);
@@ -316,15 +372,25 @@ export class Sim {
     const g = this.place('grave', a.x, a.z, null);
     g.name = a.name; g.done = true; g.progress = 1; g.store = a.inv; a.inv = {}; g.access = 'everyone';
     g.inscription = `${a.name}. ${dayOf(w.t) - dayOf(a.born) + 1} days.`;
-    this.event('death', [a.id], a, `${a.name} dies of ${cause}`, 3);
+    if (by) {
+      a.slainBy = by.id; by.stats.kills = (by.stats.kills ?? 0) + 1; by.might = Math.min(1, (by.might ?? 0) + 0.06); by.shaken = Math.min(100, (by.shaken ?? 0) + (by.stats.kills === 1 ? 34 : 10));
+      this.remember(by, `I killed ${a.name}.`, 10, [a.id]); this.bleed(a, 1.1);
+    }
+    this.event('death', [a.id, ...(by ? [by.id] : [])], a, by ? (cause === 'fire' ? `${a.name} burns to death in a fire ${by.name} set` : `${by.name} kills ${a.name}${armed ? ` with a ${armed}` : ' with bare hands'}`) : `${a.name} dies of ${cause}`, 3);
     const c = a.community ? w.communities[a.community] : null;
     if (c) { c.members = c.members.filter((m) => m !== a.id); if (c.leader === a.id) c.leader = null; }
     for (const s of Object.values(w.structures)) if (s.owner === a.id) { s.owner = null; if (s.access === 'private') s.access = c ? 'community' : 'everyone'; }
     for (const o of this.living) {
       const saw = this.sees(o, a) && !o.sleeping;
+      const dear = (o.regard[a.id]?.trust ?? 0) > 25;
+      if (o === by) continue;
       if (saw || (c && o.community === c.id)) {
-        this.remember(o, `${this.label(a.id)} died of ${cause}.`, 8, [a.id]);
-        this.poke(o, 'loss', `${this.label(a.id)} has died of ${cause}. A grave marks the place.`, saw);
+        o.shaken = Math.min(100, (o.shaken ?? 0) + (dear ? 46 : saw ? 16 : 8));
+        // Only those who were there know whose hand it was.
+        const how = by ? (saw ? `was killed by ${this.label(by.id)}` : 'has been found dead, killed by someone. You do not know who') : `died of ${cause}`;
+        this.remember(o, `${this.label(a.id)} ${how.replace('You do', 'I do')}.${dear ? ' They mattered to me.' : ''}`, dear ? 10 : 8, by && saw ? [a.id, by.id] : [a.id]);
+        if (by && saw) { this.sour(o, by.id, dear ? -75 : c && o.community === c.id ? -55 : -25, 'a killer'); if (dear || (c && o.community === c.id)) this.wrong(o, by.id).killed.push(a.name); }
+        this.poke(o, 'loss', `${this.label(a.id)} ${how}.${dear ? ' They were dear to you.' : ''} ${saw ? `What they carried lies with the body (${g.id}).` : ''}`, saw || dear);
       }
     }
   }
@@ -341,9 +407,10 @@ export class Sim {
     const d = dayOf(w.t);
     if ((d - 1) % DAYS_PER_SEASON === 0) this.event('season', [], this.terrain.start, `${cap(this.season)} arrives`, 2);
     if (d > 2 && chance(w.rng, 0.28)) this.washAshore();
+    const C = w.genesis.conflict ?? 0; if (C && d > 1 && d % (C === 2 ? 2 : 3) === 0) this.supplies();
     if (w.genesis.arrivals && d > 2) {
       const room = Object.values(w.structures).reduce((s, b) => s + beds(b), 0) - this.living.length;
-      if (this.living.length < w.genesis.maxPopulation && (room > 0 || this.living.length < 3) && chance(w.rng, 0.6)) this.arrive();
+      if (this.living.length < w.genesis.maxPopulation && (room > 0 || this.living.length < 3 || (C > 0 && this.living.length < w.genesis.roster.length * 0.7)) && chance(w.rng, 0.6)) this.arrive();
     }
   }
   /** Luck, good and bad. It favours nobody and is part of the seed, so a replay meets the same luck. */
@@ -389,6 +456,13 @@ export class Sim {
     const homes = Object.values(w.structures).filter((s) => s.done && beds(s));
     if (homes.length) a.known.places[pick(w.rng, homes).id] = w.t;
   }
+  /** Everyone sees it come down, and there is one of it. */
+  private supplies() {
+    const w = this.w, S = this.terrain.start, an = range(w.rng, 0, 6.283), r = range(w.rng, 6, 30), p = this.standable(S.x + Math.cos(an) * r, S.z + Math.sin(an) * r), s = this.place('cache', p.x, p.z, null);
+    s.done = true; s.progress = 1; s.name = 'supplies'; s.store = { bread: int(w.rng, 8, 14), [pick(w.rng, ['spear', 'blade', 'spear', 'tool'] as Item[])]: 1, herbs: int(w.rng, 1, 3) };
+    this.event('discovery', [], s, 'A crate of supplies drifts down out of the clouds. Everyone saw where it fell', 3);
+    for (const a of this.living) { a.known.places[s.id] = w.t; this.poke(a, 'omen', `A crate has drifted down out of the clouds and landed near ${Math.round(s.x)},${Math.round(s.z)} (${s.id}). There is food in it, and something sharp. Everyone on the island saw it fall.`, !a.sleeping); }
+  }
   washAshore(p = this.shorePoint()) {
     const w = this.w, s = this.place('cache', p.x, p.z, null);
     s.done = true; s.progress = 1; s.access = 'everyone'; s.name = 'wreckage';
@@ -416,7 +490,7 @@ export class Sim {
       const spec = NODES[node.kind]; if (!spec.regrow || node.amount >= node.max) continue;
       const mul = g[node.kind] ?? 0;
       // Regrowth depends on what is left standing: strip a commons bare and it barely recovers.
-      node.amount = Math.min(node.max, node.amount + (spec.regrow * node.max * mul * (0.08 + 0.92 * (node.amount / node.max)) * n) / DAY);
+      node.amount = Math.min(node.max, node.amount + (spec.regrow * node.max * mul * (node.kind === 'thicket' || node.kind === 'shoal' ? PLENTY[w.genesis.conflict ?? 0] : 1) * (0.08 + 0.92 * (node.amount / node.max)) * n) / DAY);
     }
     for (const s of Object.values(w.structures)) if (s.kind === 'farm' && s.done && s.planted && s.growth < 1) s.growth = Math.min(1, s.growth + (g.farm * n) / (DAY * 1.9));
   }
@@ -494,7 +568,8 @@ export class Sim {
     tx /= c; tz /= c;
     const d = Math.hypot(tx - a.x, tz - a.z), i = idx(a.x, a.z), cost = this.terrain.cost[i] || 1.8;
     const load = bagCount(a.inv) / CARRY;
-    let v = (0.25 / Math.sqrt(cost)) * (1 - load * 0.18) * (a.energy < 12 ? 0.65 : 1) * (this.w.weather === 'snow' ? 0.85 : 1) * (1 + this.w.wear[i] / 900) * (a.health < 30 ? 0.7 : 1);
+    let v = (0.25 / Math.sqrt(cost)) * (1 - load * 0.18) * (a.energy < 12 ? 0.65 : 1) * (this.w.weather === 'snow' ? 0.85 : 1) * (1 + this.w.wear[i] / 900) * (a.health < 30 ? 0.7 : 1) * (1 - (a.wound ?? 0) / 210);
+    if (act.run && a.energy > 6) { v *= 1.5; a.energy = Math.max(0, a.energy - 0.03); }
     v = Math.min(v, Math.max(d, 0.02));
     a.x += ((tx - a.x) / (d || 1)) * v; a.z += ((tz - a.z) / (d || 1)) * v; a.stats.walked += v;
     a.heading = Math.atan2(tx - a.x, tz - a.z);
@@ -628,7 +703,7 @@ export class Sim {
     return heard.length;
   }
   private seenDoing(a: Agent, victim: string | null, text: string, weight: number) {
-    for (const o of this.witnesses(a, [a.id, victim ?? ''])) { this.remember(o, `I saw ${text}`, weight, [a.id, ...(victim ? [victim] : [])]); this.poke(o, 'witnessed', `You saw ${text}`, true); }
+    for (const o of this.witnesses(a, [a.id, victim ?? ''])) { this.remember(o, `I saw ${text}`, weight, [a.id, ...(victim ? [victim] : [])]); const kin = victim && ((o.community && o.community === this.w.agents[victim]?.community) || (o.regard[victim]?.trust ?? 0) > 25); this.sour(o, a.id, kin ? -30 : victim && (o.regard[victim]?.trust ?? 0) < -20 ? 8 : -12); this.poke(o, 'witnessed', `You saw ${text}${kin ? ' They are one of yours.' : ''}`, true); }
   }
 
   // ───────────────────────── verbs. Each returns null while running, or a plain-language result.
@@ -637,7 +712,7 @@ export class Sim {
     if (s.do !== 'sleep') a.sleeping = false;
     switch (s.do) {
       case 'go': {
-        const xy = s.target.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+        const xy = s.target.match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
         act.label = `walking to ${s.target}`;
         if (xy) { if (this.walk(a, clampPos(+xy[1]), clampPos(+xy[2]), 1.5)) return 'arrived'; return null; }
         if (/\bR\d+\b/i.test(s.target)) { const n = this.node(a, s.target); return this.walk(a, n.x, n.z, NODES[n.kind].r + 1) ? `reached ${n.id}` : null; }
@@ -693,7 +768,7 @@ export class Sim {
         if (act.ref) { const b = w.structures[act.ref]; return b ? (b.done ? 'finished' : this.labour(a, b)) : fail('the site is gone'); }
         // Asking to build something already begun plainly means helping to finish it.
         const begun = s.target.match(/\bS\d+\b/i), site = begun && w.structures[begun[0].toUpperCase()]; if (site && a.known.places[site.id] !== undefined && !site.done) { act.ref = site.id; return this.labour(a, site); }
-        const kind = (Object.keys(BUILDS) as Buildable[]).find((k) => s.target.toLowerCase().includes(k)) ?? fail(`you do not know how to build "${s.target}"`);
+        const kind = (Object.keys(BUILDS) as Buildable[]).find((k) => s.target.toLowerCase().includes(k)) ?? (Object.keys(BUILDS) as Buildable[]).find((k) => `${s.items} ${s.text}`.toLowerCase().includes(k)) ?? fail(`you do not know how to build "${s.target}"`);
         const spec = BUILDS[kind], need = entries(spec.cost);
         if (!need.some(([k]) => (a.inv[k] ?? 0) >= 1)) fail(`a ${kind} needs ${bagText(spec.cost)} and you carry none of it (you have ${bagText(a.inv)})`);
         let px = a.x, pz = a.z;
@@ -709,6 +784,12 @@ export class Sim {
       }
       case 'help': {
         const b = this.struct(a, act.ref ?? s.target); act.ref = b.id;
+        if (b.burning) {
+          act.label = `running to the burning ${b.kind}`; const c = act.n; act.run = true; const there = this.walk(a, b.x, b.z, sizeOf(b) + 1.2); act.run = false; act.n = c; if (!there) return null;
+          this.face(a, b); act.kind = 'tend'; act.label = 'beating out the flames'; act.n++; b.burning += 0.5; if (act.n < 45) return null;
+          b.burning = undefined; this.event('fire', [a.id, ...(b.owner && b.owner !== a.id ? [b.owner] : [])], b, `${a.name} puts out the fire at ${b.owner === a.id ? 'their' : b.owner ? `${this.nameOf(b.owner)}'s` : 'the'} ${b.kind}`, 2);
+          const o = b.owner && b.owner !== a.id ? w.agents[b.owner] : null; if (o?.alive) { this.sour(o, a.id, 20); this.remember(o, `${this.label(a.id)} put out the fire at my ${b.kind}.`, 7, [a.id]); } return 'put the fire out';
+        }
         if (b.done) return first && b.kind === 'farm' ? this.exec(a, { ...s, do: 'tend' }) : act.t > 3 ? 'it is finished' : fail(`${b.id} is already finished`);
         return this.labour(a, b);
       }
@@ -735,22 +816,28 @@ export class Sim {
         b.planted = true; b.growth = 0; return 'planted; it needs about two days';
       }
       case 'craft': {
-        const what = /bread|loaf|bake/i.test(s.target + s.items) ? 'bread' : /tool|axe|pick/i.test(s.target + s.items) ? 'tool' : fail(`you do not know how to craft "${s.target || s.items}"`);
+        const what = /blade|sword|knife|dagger|axe-?head/i.test(s.target + s.items) ? 'blade' : /spear|club|javelin|pike|weapon|staff/i.test(s.target + s.items) ? 'spear' : /bread|loaf|bake/i.test(s.target + s.items) ? 'bread' : /tool|axe|pick/i.test(s.target + s.items) ? 'tool' : fail(`you do not know how to craft "${s.target || s.items}"`);
         const q = Math.max(1, Math.min(12, Object.values(parseBag(s.items))[0] ?? 1));
-        const spots = Object.values(w.structures).filter((b) => b.done && a.known.places[b.id] !== undefined && (what === 'tool' ? b.kind === 'workshop' : (b.kind === 'campfire' && b.fuel > 0) || ((b.kind === 'house' || b.kind === 'hut') && this.mayUse(a, b))));
+        if (what === 'spear') { // whittled anywhere, by hand
+          if (!has(a.inv, { wood: 3, stone: 1 })) return act.n ? `made ${act.n} spear` : fail(`a spear needs 3 wood, 1 stone; you have ${bagText(a.inv)}`);
+          act.kind = 'craft'; act.label = 'sharpening a spear'; act.pi += 1 + a.skills.crafting * 0.8; if (act.pi < 60) return null;
+          act.pi = 0; act.n++; add(a.inv, 'wood', -3); add(a.inv, 'stone', -1); add(a.inv, 'spear', 1); a.stats.crafted += VALUE.spear; a.skills.crafting += (1 - a.skills.crafting) * 0.06; this.event('craft', [a.id], a, `${a.name} sharpens a spear`, 1);
+          return act.n >= q ? `made ${act.n} spear` : null;
+        }
+        const spots = Object.values(w.structures).filter((b) => b.done && a.known.places[b.id] !== undefined && (what !== 'bread' ? b.kind === 'workshop' : (b.kind === 'campfire' && b.fuel > 0) || ((b.kind === 'house' || b.kind === 'hut') && this.mayUse(a, b))));
         const b = act.ref ? w.structures[act.ref] : spots.sort((x, y) => dist(x, a) - dist(y, a))[0];
-        if (!b) return fail(what === 'tool' ? 'tools need a workshop, and you know of none' : 'baking needs a lit campfire or a home');
+        if (!b) return fail(what !== 'bread' ? `a ${what} needs a workshop, and you know of none` : 'baking needs a lit campfire or a home');
         act.ref = b.id;
-        const cost: Bag = what === 'tool' ? { wood: 2, ore: 2 } : { grain: 2 };
+        const cost: Bag = what === 'tool' ? { wood: 2, ore: 2 } : what === 'blade' ? { wood: 1, ore: 3 } : { grain: 2 };
         if (!has(a.inv, cost)) return act.n ? `made ${act.n} ${what}` : fail(`a ${what} needs ${bagText(cost)}; you have ${bagText(a.inv)}`);
         act.label = `walking to the ${b.kind}`;
         const c = act.n; const there = this.walk(a, b.x, b.z, sizeOf(b) + 0.9); act.n = c; if (!there) return null;
-        this.face(a, b); act.kind = 'craft'; act.label = what === 'tool' ? 'making a tool' : 'baking';
+        this.face(a, b); act.kind = 'craft'; act.label = what === 'bread' ? 'baking' : `making a ${what}`;
         act.pi += 1 + a.skills.crafting * 0.8;
-        if (act.pi < (what === 'tool' ? 130 : 26)) return null;
+        if (act.pi < (what === 'bread' ? 26 : what === 'tool' ? 130 : 170)) return null;
         act.pi = 0; act.n++; for (const [k, n] of entries(cost)) add(a.inv, k, -n); add(a.inv, what as Item, 1);
-        a.stats.crafted += VALUE[what as Item]; a.skills.crafting += (1 - a.skills.crafting) * (what === 'tool' ? 0.1 : 0.015);
-        if (what === 'tool') this.event('craft', [a.id], a, `${a.name} makes a tool`, 1);
+        a.stats.crafted += VALUE[what as Item]; a.skills.crafting += (1 - a.skills.crafting) * (what === 'bread' ? 0.015 : 0.1);
+        if (what !== 'bread') this.event('craft', [a.id], a, `${a.name} makes a ${what}`, what === 'blade' ? 2 : 1);
         return act.n >= q ? `made ${act.n} ${what}` : null;
       }
       case 'store': {
@@ -883,10 +970,10 @@ export class Sim {
         const self = !s.target || this.person(s.target) === a || /self|me/i.test(s.target); const o = self ? a : this.who(a, s.target);
         if ((a.inv.herbs ?? 0) < 1) fail('you have no herbs'); act.label = `going to tend ${o.name}`; if (!self && !this.approach(a, o, 1.7)) return null;
         act.kind = 'tend'; if (++act.n < 30) return null;
-        add(a.inv, 'herbs', -1); o.health = Math.min(100, o.health + 28); const was = o.sick; o.sick = false; a.stats.heals += self ? 0 : 1;
+        add(a.inv, 'herbs', -1); o.health = Math.min(100, o.health + 28); const was = o.sick; o.sick = false; o.wound = Math.max(0, (o.wound ?? 0) - 65); if (!self) this.sour(o, a.id, 18); a.stats.heals += self ? 0 : 1;
         this.event('heal', self ? [a.id] : [a.id, o.id], a, `${a.name} ${self ? 'takes herbs' : `tends ${o.name}`}`, self ? 1 : 2);
         if (!self) { this.remember(o, `${this.label(a.id)} healed me with herbs.`, 7, [a.id]); this.poke(o, 'spoken-to', `${this.label(a.id)} tended you with herbs.`, o.chat < 2); }
-        return `used herbs on ${self ? 'yourself' : o.name}${was ? '; the sickness broke' : ''}`;
+        return `used herbs on ${self ? 'yourself' : o.name}${was ? '; the sickness broke' : ''}`; 
       }
       case 'steal': {
         const o = this.who(a, s.target); act.label = 'walking'; if (!this.approach(a, o, 1.5)) return null;
@@ -896,15 +983,86 @@ export class Sim {
         if (!bagCount(got)) fail(`${o.name} is not carrying that`);
         if (chance(w.rng, p)) { move(o.inv, a.inv, got); this.theft(a, o, got, `picking ${o.name}'s pockets`, !o.sleeping && chance(w.rng, 0.4)); return `stole ${bagText(got)} from ${o.name}`; }
         a.stats.thefts++; this.event('theft', [a.id, o.id], a, `${a.name} is caught trying to rob ${o.name}`, 3);
-        this.remember(o, `I caught ${this.label(a.id)} trying to steal from me.`, 8, [a.id]); o.sleeping = false; this.poke(o, 'robbed', `You caught ${this.label(a.id)} trying to steal ${bagText(got)} from you.`, true);
+        this.sour(o, a.id, -35, 'a thief'); this.wrong(o, a.id).thefts++; this.remember(o, `I caught ${this.label(a.id)} trying to steal from me.`, 8, [a.id]); o.sleeping = false; this.poke(o, 'robbed', `You caught ${this.label(a.id)} trying to steal ${bagText(got)} from you.`, true);
         this.seenDoing(a, o.id, `${this.label(a.id)} caught trying to rob ${this.label(o.id)}.`, 6); return fail(`${o.name} caught you in the act`);
       }
       case 'attack': {
-        const o = this.who(a, s.target); act.label = `closing on ${o.name}`; const c = act.n; const there = this.approach(a, o, 1.5); act.n = c; if (!there) return null;
-        act.kind = 'fight'; act.label = `attacking ${o.name}`; act.n++;
-        if (act.n === 1) { a.stats.attacks++; this.event('attack', [a.id, o.id], a, `${a.name} attacks ${o.name}`, 3); this.seenDoing(a, o.id, `${this.label(a.id)} attack ${this.label(o.id)}.`, 8); }
-        if (act.n % 12 === 0) { o.sleeping = false; this.hurt(o, range(w.rng, 6, 12), `wounds from ${a.name}`); if (o.alive && act.n === 12) { this.remember(o, `${this.label(a.id)} attacked me.`, 9, [a.id]); this.poke(o, 'attacked', `${this.label(a.id)} is attacking you! Your health is ${Math.round(o.health)}.`, true); } }
-        return !o.alive ? `killed ${o.name}` : act.n >= 36 ? `beat ${o.name} (their health is about ${Math.round(o.health / 10) * 10})` : null;
+        // To the death only when that is what was asked for. Otherwise it ends when one of them has had enough.
+        const kill = /kill|death|murder|finish|slay|execut|dead/i.test(`${s.for} ${s.items}`), take = !kill && (/take|rob|loot|steal|goods|food|everything|all/i.test(`${s.for} ${s.items}`) || bagCount(parseBag(`${s.for} ${s.items}`)) > 0);
+        const p0 = this.person(s.target); if (p0 && !p0.alive && act.n > 0) return `${p0.name} is dead`;
+        const o = this.who(a, s.target); act.label = `closing on ${o.name}`; const c = act.n; act.run = this.sees(a, o) && dist(a, o) < 14;
+        if (act.ref === 'yielded' && !kill) return `${o.name} gave in; you let them be`;
+        if (c > 0 && act.t - Number(act.ref) > 120) fail(`${o.name} got away`);
+        const there = this.approach(a, o, 1.6); act.run = false; act.n = c; if (!there) return null;
+        act.kind = 'fight'; act.label = `fighting ${o.name}`; act.n++; act.ref = String(act.t);
+        // Hitting back at someone already swinging at you is not a new attack.
+        const engaged = act.n === 1 && a.foe?.id === o.id && w.t - a.foe.t < 60; if (engaged && s.text) this.speak(a, o, s.text);
+        if (act.n === 1 && !engaged) {
+          for (const x of this.living) if (x !== a && x.foe?.id === o.id && w.t - x.foe.t < 40) { this.sour(x, a.id, 16); this.sour(a, x.id, 16); } // side by side
+          a.stats.attacks++; const arm = armOf(a).item; this.event('attack', [a.id, o.id], a, `${a.name} ${o.sleeping ? 'falls on' : 'attacks'} ${o.name}${arm ? ` with a ${arm}` : ''}${o.sleeping ? ' as they sleep' : ''}`, 3);
+          this.sour(o, a.id, -45, 'dangerous'); this.seenDoing(a, o.id, `${this.label(a.id)} attack ${this.label(o.id)}${arm ? ` with a ${arm}` : ''}.`, 8); if (s.text) this.speak(a, o, s.text);
+        }
+        const beat = act.n % 11;
+        if (beat === 5) {
+          const asleep = o.sleeping; this.strike(a, o); if (!o.alive) { const g = Object.values(w.structures).find((x) => x.kind === 'grave' && x.name === o.name && dist(x, o) < 0.5); return `killed ${o.name}. Their body (${g?.id ?? '?'}) holds ${bagText(g?.store ?? {})}; you can take it`; } o.sleeping = false;
+          if (act.n === 5 && !(o.plan[0]?.do === 'attack' && this.person(o.plan[0].target) === a)) { this.remember(o, `${this.label(a.id)} attacked me${asleep ? ' in my sleep' : ''}.`, 9, [a.id]); this.poke(o, 'attacked', `${this.label(a.id)} is attacking you${armOf(a).item ? ` with a ${armOf(a).item}` : ' with bare hands'}! Your health is ${Math.round(o.health)}. You are hitting back by reflex; decide whether to fight on ("attack"), run ("flee") or give in ("yield").`, true); }
+          if (!kill && o.health < 38) {
+            const got: Bag = {}; if (take) { let left = Math.min(14, this.room(a)); const want = parseBag(`${s.for} ${s.items}`); for (const [k, n] of entries(bagCount(want) ? want : o.inv)) { const m = Math.min(n, Math.floor(o.inv[k] ?? 0), left); if (m > 0) { got[k] = m; left -= m; } } move(o.inv, a.inv, got); }
+            const loot = bagCount(got) ? bagText(got) : ''; if (loot) { a.stats.robberies = (a.stats.robberies ?? 0) + 1; this.event('theft', [a.id, o.id], a, `${a.name} beats ${o.name} down and takes ${loot}`, 3); this.wrong(o, a.id).thefts++; }
+            o.foe = a.foe = null; this.remember(o, `${this.label(a.id)} beat me down${loot ? ` and took ${loot}` : ''}, and left me alive.`, 9, [a.id]); this.poke(o, 'attacked', `${this.label(a.id)} has beaten you down${loot ? ` and taken ${loot}` : ''}. The blows have stopped, for now.`, true);
+            return `beat ${o.name} down (their health is about ${Math.round(o.health / 10) * 10})${loot ? ` and took ${loot}` : ''}`;
+          }
+        }
+        // The other one hits back unless they are running or giving in. If they are already attacking you, they need no reflex.
+        if (beat === 10 && o.alive && !o.sleeping && dist(a, o) < 2.4 && o.foe?.id === a.id && !['flee', 'go', 'explore', 'yield', 'attack'].includes(o.awaiting ? '' : o.plan[0]?.do ?? '')) { this.face(o, a); this.strike(o, a, true); if (!a.alive) return null; }
+        if (!kill && a.health < 22) return `broke off, badly hurt; ${o.name} is still standing`;
+        return null;
+      }
+      case 'rob': {
+        const o = this.who(a, s.target); act.label = `walking up to ${o.name}`; if (o.sleeping) fail(`${o.name} is asleep; steal from them instead`);
+        if (act.ref === 'yielded') return `${o.name} gave in and handed it over`;
+        const c = act.n; act.run = c > 0; const there = this.approach(a, o, 2.1); act.run = false; act.n = c; if (!there) { if (c > 0 && ++act.n > 260) fail(`${o.name} got away`); return null; }
+        act.kind = 'fight'; act.label = `threatening ${o.name}`; act.n++;
+        if (act.n === 1) {
+          const want = parseBag(s.items), ask: Bag = {}; for (const [k, n] of entries(bagCount(want) ? want : o.inv)) { const m = Math.min(n, Math.floor(o.inv[k] ?? 0)); if (m > 0) ask[k] = m; }
+          if (!bagCount(ask)) fail(`${o.name} is not carrying that`); const arm = armOf(a).item, words = s.text || 'Hand it over.';
+          o.demand = { by: a.id, items: ask, t: w.t }; a.stats.robberies = (a.stats.robberies ?? 0) + 1; this.sour(o, a.id, -30, 'a robber'); this.wrong(o, a.id).thefts++;
+          this.event('attack', [a.id, o.id], a, `${a.name} ${arm ? `holds a ${arm} on` : 'squares up to'} ${o.name} and demands ${bagText(ask)}: “${words}”`, 3); this.remember(o, `${this.label(a.id)} threatened me and demanded ${bagText(ask)}.`, 8, [a.id]);
+          this.poke(o, 'threatened', `${this.label(a.id)} ${arm ? `is holding a ${arm} on you` : 'is standing over you with fists closed'} and demands ${bagText(ask)}: "${words}" Hand it over with "yield", or "attack", or "flee". If you do none of these they will take it by force.`, true);
+          this.seenDoing(a, o.id, `${this.label(a.id)} threaten ${this.label(o.id)} and demand their goods.`, 6); return null;
+        }
+        const heard = !o.awaiting && o.lastAsk > (o.demand?.t ?? 0); if (o.plan[0]?.do === 'yield' && act.n < 200) return null;
+        if ((heard && act.n > 26) || act.n > 240) { o.demand = null; Object.assign(s, { do: 'attack', for: 'take', text: '' }); act.n = 0; act.ref = null; }
+        return null;
+      }
+      case 'yield': {
+        const o = this.person(s.target) ?? w.agents[a.demand?.by ?? a.foe?.id ?? '']; if (!o || !o.alive || o === a || dist(o, a) > 7) return fail('nobody is standing over you');
+        const want = parseBag(s.items), src = bagCount(want) ? want : a.demand?.items ?? a.inv, got: Bag = {}; let left = Math.min(16, this.room(o)); for (const [k, n] of entries(src)) { const m = Math.min(n, Math.floor(a.inv[k] ?? 0), left); if (m > 0) { got[k] = m; left -= m; } }
+        move(a.inv, o.inv, got); a.demand = null; a.foe = null; if (o.plan[0] && ['attack', 'rob'].includes(o.plan[0].do) && this.person(o.plan[0].target) === a) o.act.ref = 'yielded';
+        const g = bagCount(got) ? bagText(got) : ''; this.event('theft', [a.id, o.id], a, `${a.name} gives in to ${o.name}${g ? ` and hands over ${g}` : ''}`, 3); a.shaken = Math.min(100, (a.shaken ?? 0) + 14);
+        this.remember(a, `I gave in to ${this.label(o.id)}${g ? ` and handed over ${g}` : ''}.`, 8, [o.id]); this.remember(o, `${this.label(a.id)} gave in to me${g ? ` and handed over ${g}` : ''}.`, 6, [a.id]); if (s.text) this.speak(a, o, s.text);
+        return `gave in to ${o.name}${g ? `, handing over ${g}` : ''}`;
+      }
+      case 'flee': {
+        const o = this.person(s.target) ?? w.agents[a.foe?.id ?? a.demand?.by ?? ''] ?? this.living.filter((x) => x !== a && this.sees(a, x)).sort((x, y) => dist(x, a) - dist(y, a))[0];
+        if (!o || o === a) return fail('there is nobody to run from'); act.label = `running from ${o.name}`; a.demand = null;
+        if (!act.ref) {
+          const away = Math.atan2(a.z - o.z, a.x - o.x); let best: { x: number; z: number } | null = null, bs = -1;
+          for (let k = 0; k < 24; k++) { const an = away + range(a.rng, -1.3, 1.3), r = range(a.rng, 20, 36), x = a.x + Math.cos(an) * r, z = a.z + Math.sin(an) * r; if (x < 4 || z < 4 || x > SIZE - 4 || z > SIZE - 4 || !this.terrain.reach[idx(x, z)]) continue; const sc = Math.hypot(x - o.x, z - o.z) - Math.abs(an - away) * 6; if (sc > bs) { bs = sc; best = { x, z }; } }
+          const h = a.home ? w.structures[a.home] : null; if (!best) best = h ? { x: h.x, z: h.z } : this.standable(a.x + Math.cos(away) * 12, a.z + Math.sin(away) * 12); act.ref = `${best.x},${best.z}`;
+        }
+        const [x, z] = act.ref!.split(',').map(Number); act.run = true; const c = act.n, there = this.walk(a, x, z, 2); act.run = false; act.n = c; act.label = `running from ${o.name}`;
+        if (dist(a, o) > 22) { a.foe = null; return `lost ${o.name}`; } if (!there) return null; if (++act.n > 2) return `stopped running; ${o.name} is ${Math.round(dist(a, o))}m away`; act.ref = null; return null;
+      }
+      case 'burn': {
+        const b = this.struct(a, s.target); if (!FLAMMABLE.includes(b.kind)) fail(`a ${b.kind} will not burn`); if (b.burning) return `${b.id} is already burning`;
+        if ((a.inv.wood ?? 0) < 1) fail('you need at least 1 wood for a torch'); if (w.weather === 'rain' || w.weather === 'storm') fail('everything is too wet to catch');
+        act.label = `walking to ${b.id}`; const c = act.n; const there = this.walk(a, b.x, b.z, sizeOf(b) + 0.9); act.n = c; if (!there) return null;
+        this.face(a, b); act.kind = 'tend'; act.label = `setting fire to a ${b.kind}`; if (++act.n < 34) return null;
+        add(a.inv, 'wood', -1); b.burning = 170; b.litBy = a.id; const mine = !b.owner || b.owner === a.id, o = b.owner ? w.agents[b.owner] : null; a.stats.fires = (a.stats.fires ?? 0) + 1;
+        this.event('fire', [a.id, ...(mine ? [] : [b.owner!])], b, `${a.name} sets fire to ${mine ? 'a' : `${this.nameOf(b.owner)}'s`} ${b.kind}`, 3); this.seenDoing(a, mine ? null : b.owner, `${this.label(a.id)} set fire to ${mine ? 'a' : `${this.label(b.owner)}'s`} ${b.kind}.`, 8);
+        if (!mine && o?.alive) { const saw = !o.sleeping && this.sees(o, a); if (saw) { this.sour(o, a.id, -60, 'burnt my home'); this.wrong(o, a.id).fires++; this.remember(o, `${this.label(a.id)} set fire to my ${b.kind}.`, 10, [a.id]); } if (dist(o, b) < 40) this.poke(o, 'robbed', `Your ${b.kind} ${b.id} is on fire!${saw ? ` ${this.label(a.id)} lit it.` : ' You did not see who lit it.'} "help" with target ${b.id} puts it out if you are quick.`, true); }
+        return `set ${b.id} alight`;
       }
       case 'demolish': {
         const b = this.struct(a, s.target); if (b.kind === 'grave') fail('you cannot bring yourself to do it'); act.label = `walking to ${b.id}`;
@@ -913,7 +1071,7 @@ export class Sim {
         const mine = !b.owner || b.owner === a.id; this.ruin(b);
         if (b.kind !== 'cache') for (const [k, n] of entries(BUILDS[b.kind as Buildable].cost)) { const m = Math.min(Math.floor(n / 2), this.room(a)); if (m) add(a.inv, k, m); }
         this.event(mine ? 'build' : 'attack', [a.id, ...(mine ? [] : [b.owner!])], b, `${a.name} tears down ${mine ? 'a' : `${this.nameOf(b.owner)}'s`} ${b.kind}`, mine ? 1 : 3);
-        if (!mine) { a.stats.attacks++; this.seenDoing(a, b.owner, `${this.label(a.id)} tear down ${this.label(b.owner)}'s ${b.kind}.`, 7); const o = w.agents[b.owner!]; if (o.alive) this.poke(o, 'robbed', `Your ${b.kind} ${b.id} has been destroyed.`, true); }
+        if (!mine) { a.stats.attacks++; this.seenDoing(a, b.owner, `${this.label(a.id)} tear down ${this.label(b.owner)}'s ${b.kind}.`, 7); const o = w.agents[b.owner!]; if (o.alive && this.sees(o, a)) { this.sour(o, a.id, -50); this.wrong(o, a.id).fires++; } if (o.alive) this.poke(o, 'robbed', `Your ${b.kind} ${b.id} has been destroyed.`, true); }
         return `tore down ${b.id}`;
       }
       case 'found': {
@@ -976,7 +1134,7 @@ export class Sim {
     a.stats.thefts++; this.event('theft', [a.id, v.id], a, `${a.name} steals ${bagText(items)} from ${v.name}`, 3);
     this.seenDoing(a, v.id, `${this.label(a.id)} ${how}.`, 7);
     if (!v.alive) return;
-    if (noticed || (!v.sleeping && this.sees(v, a))) { this.remember(v, `${this.label(a.id)} stole ${bagText(items)} from me.`, 8, [a.id]); this.poke(v, 'robbed', `You realise ${this.label(a.id)} has just stolen ${bagText(items)} from you.`, true); }
+    if (noticed || (!v.sleeping && this.sees(v, a))) { this.sour(v, a.id, -40, 'a thief'); this.wrong(v, a.id).thefts++; this.remember(v, `${this.label(a.id)} stole ${bagText(items)} from me.`, 8, [a.id]); this.poke(v, 'robbed', `You realise ${this.label(a.id)} has just stolen ${bagText(items)} from you.`, true); }
     else { this.remember(v, `Someone stole ${bagText(items)} from me. I did not see who.`, 7); this.poke(v, 'robbed', `${cap(bagText(items))} of yours is missing. You did not see who took it.`); }
   }
   ruin(b: Structure) {
@@ -1013,15 +1171,16 @@ export class Sim {
         for (const o of this.living) { this.remember(o, `A burning star fell from the sky near ${Math.round(p.x)},${Math.round(p.z)}.`, 9); this.poke(o, 'omen', `A burning star has just fallen from the sky and struck the ground near ${Math.round(p.x)},${Math.round(p.z)}.`, true); } break;
       }
       case 'cache': { const s = this.place('cache', at.x, at.z, null); s.done = true; s.progress = 1; s.access = 'everyone'; s.name = 'a strange crate'; s.store = { bread: 12, wood: 14, stone: 10, tool: 2, herbs: 4, amber: 3 }; this.event('god', [], s, 'You leave a crate of gifts', 2); for (const o of this.witnesses(s, [])) this.poke(o, 'omen', `A crate full of goods (${s.id}) has appeared out of thin air nearby.`, true); break; }
+      case 'arms': { const s = this.place('cache', at.x, at.z, null); s.done = true; s.progress = 1; s.name = 'an armoury'; s.store = { spear: 3, blade: 2 }; this.event('god', [], s, 'You drop a crate of weapons', 3); for (const o of this.living) { o.known.places[s.id] = w.t; this.poke(o, 'omen', `A crate of spears and blades (${s.id}) has fallen from the sky near ${Math.round(s.x)},${Math.round(s.z)}. Everyone saw it.`, true); } break; }
       case 'grow': { const id = this.id('R'), p = g.kind === 'shoal' ? this.shorePoint(at) : at; w.nodes[id] = makeNode(this.terrain, w.rng, id, g.kind, p.x, p.z); this.event('god', [], p, `You raise ${/^[aeiou]/.test(NODES[g.kind].label) ? 'an' : 'a'} ${NODES[g.kind].label}`, 2); break; }
       case 'spawn': { const n = this.spawn(g.model, at.x, at.z, g.name); this.event('arrival', [n.id], n, 'You breathe life into someone new', 3); break; }
       case 'whisper': if (a?.alive) { this.remember(a, `A voice with no source spoke to me: "${g.text}"`, 9, [], 'voice'); this.poke(a, 'voice', `A voice with no source speaks inside your head: "${g.text}"`, true); this.event('god', [a.id], a, `You whisper to ${a.name}: “${g.text}”`, 2); } break;
       case 'proclaim': for (const o of this.living) { this.remember(o, `A voice from the sky said to all: "${g.text}"`, 9, [], 'voice'); this.poke(o, 'voice', `A voice rolls across the sky, heard by everyone: "${g.text}"`, true); } this.event('god', [], at, `You speak to all: “${g.text}”`, 3); break;
       case 'memory': if (a) { this.remember(a, g.text, 8, this.mentioned(g.text), 'event'); this.event('god', [a.id], a, `You place a memory in ${a.name}: “${g.text}”`, 2); } break;
-      case 'heal': if (a?.alive) { a.health = 100; a.food = Math.max(a.food, 80); a.warmth = 100; a.energy = Math.max(a.energy, 80); a.sick = false; this.event('god', [a.id], a, `You restore ${a.name}`, 2); this.remember(a, 'I was healed in an instant by something I cannot explain.', 7); this.poke(a, 'omen', 'Warmth floods through you; every hurt and hunger is gone. You cannot explain it.'); } break;
+      case 'heal': if (a?.alive) { a.health = 100; a.food = Math.max(a.food, 80); a.warmth = 100; a.energy = Math.max(a.energy, 80); a.sick = false; a.wound = 0; a.shaken = 0; this.event('god', [a.id], a, `You restore ${a.name}`, 2); this.remember(a, 'I was healed in an instant by something I cannot explain.', 7); this.poke(a, 'omen', 'Warmth floods through you; every hurt and hunger is gone. You cannot explain it.'); } break;
       case 'plague': if (a?.alive) { this.event('god', [a.id], a, `You lay a sickness on ${a.name}`, 2); this.infect(a); } break;
       case 'smite': if (a?.alive) { w.scorch.push({ x: a.x, z: a.z, r: 2.2, t: w.t }); this.event('god', [a.id], a, `You strike ${a.name} down`, 3); for (const o of this.witnesses(a, [a.id])) this.poke(o, 'omen', `The sky opened and struck ${this.label(a.id)} dead.`, true); this.die(a, 'the hand of heaven'); } break;
-      case 'revive': if (a && !a.alive) { a.alive = true; a.died = null; a.cause = ''; a.health = 70; a.food = 70; a.warmth = 80; a.energy = 80; a.sick = false; a.act = idle(); a.awaiting = false; const gr = Object.values(w.structures).find((s) => s.kind === 'grave' && dist(s, a) < 0.5); if (gr) { a.inv = gr.store; delete w.structures[gr.id]; } if (a.community && !w.communities[a.community]?.members.includes(a.id)) w.communities[a.community]?.members.push(a.id); this.remember(a, 'I died, and then I was alive again.', 10); this.poke(a, 'awakening', 'You were dead. Now you are standing beside your own opened grave, breathing.', true); this.event('god', [a.id], a, `You raise ${a.name} from the dead`, 3); for (const o of this.witnesses(a, [a.id])) { this.remember(o, `${this.label(a.id)} rose from the grave.`, 10, [a.id]); this.poke(o, 'omen', `${this.label(a.id)}, who was dead, has climbed out of the grave alive.`, true); } } break;
+      case 'revive': if (a && !a.alive) { a.alive = true; a.died = null; a.cause = ''; a.health = 70; a.food = 70; a.warmth = 80; a.energy = 80; a.sick = false; a.wound = 0; a.foe = null; a.demand = null; a.slainBy = undefined; a.act = idle(); a.awaiting = false; const gr = Object.values(w.structures).find((s) => s.kind === 'grave' && dist(s, a) < 0.5); if (gr) { a.inv = gr.store; delete w.structures[gr.id]; } if (a.community && !w.communities[a.community]?.members.includes(a.id)) w.communities[a.community]?.members.push(a.id); this.remember(a, 'I died, and then I was alive again.', 10); this.poke(a, 'awakening', 'You were dead. Now you are standing beside your own opened grave, breathing.', true); this.event('god', [a.id], a, `You raise ${a.name} from the dead`, 3); for (const o of this.witnesses(a, [a.id])) { this.remember(o, `${this.label(a.id)} rose from the grave.`, 10, [a.id]); this.poke(o, 'omen', `${this.label(a.id)}, who was dead, has climbed out of the grave alive.`, true); } } break;
       case 'grant': if (a?.alive) { for (const [k, n] of entries(g.items)) add(a.inv, k, n); this.event('god', [a.id], a, `You grant ${a.name} ${bagText(g.items)}`, 2); this.remember(a, `${bagText(g.items)} appeared in my hands from nowhere.`, 6); this.poke(a, 'omen', `${cap(bagText(g.items))} has appeared in your hands from nowhere.`); } break;
       case 'transplant': if (a) { a.model = g.model; this.event('god', [a.id], a, `You give ${a.name} a different mind`, 3); } break;
       case 'omen': w.omenUntil = w.t + Math.floor(DAY * 0.6); this.event('god', [], at, 'You hang a comet in the sky. It means nothing', 3); for (const o of this.living) { this.remember(o, 'A great comet hung across the whole sky.', 8); this.poke(o, 'omen', 'A great burning comet has appeared, hanging across the whole sky. Nobody has seen anything like it.', true); } break;
@@ -1036,8 +1195,8 @@ export class Sim {
     const w = this.w, L = this.living, by: World['samples'][number]['byModel'] = {};
     const trustOf = (id: string) => { const r = L.filter((o) => o.id !== id && o.regard[id]).map((o) => o.regard[id].trust); return r.length ? r.reduce((s, x) => s + x, 0) / r.length : 0; };
     for (const a of Object.values(w.agents)) {
-      const m = (by[a.model] ??= { wealth: 0, alive: 0, trust: 0, gifts: 0, harms: 0 });
-      m.gifts += a.stats.giftValue; m.harms += a.stats.thefts + a.stats.attacks;
+      const m = (by[a.model] ??= { wealth: 0, alive: 0, trust: 0, gifts: 0, harms: 0, kills: 0 });
+      m.gifts += a.stats.giftValue; m.harms += a.stats.thefts + a.stats.attacks + (a.stats.robberies ?? 0) + (a.stats.fires ?? 0); m.kills! += a.stats.kills ?? 0;
       if (a.alive) { m.wealth += this.wealth(a); m.trust += trustOf(a.id); m.alive++; }
     }
     for (const m of Object.values(by)) if (m.alive) { m.wealth /= m.alive; m.trust /= m.alive; }

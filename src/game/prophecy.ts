@@ -6,14 +6,14 @@ import type { Agent, World } from '@/sim/types';
 export type Rule =
   | { k: 'most'; stat: 'gathered' | 'talks' | 'walked'; ids: string[]; base: number[] }
   | { k: 'pledge' | 'vote'; id: string }
-  | { k: 'any'; ev: 'theft' | 'gift' | 'trade' | 'community' | 'attack' | 'discovery'; from: number }
+  | { k: 'any'; ev: 'theft' | 'gift' | 'trade' | 'community' | 'attack' | 'discovery' | 'death'; from: number }
   | { k: 'built'; from: number }
   | { k: 'trust'; a: string; b: string; base: number };
 export interface Prophecy { id: string; q: string; opts: string[]; rule: Rule; made: number; closes: number; due: number; pick: number | null; answer: number | null; void?: boolean }
 export interface Record_ { hits: number; asked: number; streak: number; best: number; points: number }
 export const blankRecord = (): Record_ => ({ hits: 0, asked: 0, streak: 0, best: 0, points: 0 });
 
-const ANY: Record<Extract<Rule, { k: 'any' }>['ev'], string> = { theft: 'Will anyone steal before the next dawn?', attack: 'Will anyone come to blows before the next dawn?', gift: 'Will anyone give something away before the next dawn?', trade: 'Will two people strike a trade before the next dawn?', community: 'Will a community be founded or change its members before the next dawn?', discovery: 'Will someone find ore or amber before the next dawn?' };
+const ANY: Record<Extract<Rule, { k: 'any' }>['ev'], string> = { death: 'Will anyone die before the next dawn?', theft: 'Will anyone steal before the next dawn?', attack: 'Will anyone come to blows before the next dawn?', gift: 'Will anyone give something away before the next dawn?', trade: 'Will two people strike a trade before the next dawn?', community: 'Will a community be founded or change its members before the next dawn?', discovery: 'Will someone find ore or amber before the next dawn?' };
 const MOST = { gathered: 'Who will gather the most before the next dawn?', talks: 'Who will do the most talking before the next dawn?', walked: 'Who will walk the farthest before the next dawn?' };
 const happened = (w: World, ev: string, from: number) => w.events.some((e) => e.id > from && e.kind === ev && (ev === 'discovery' ? /discovers/.test(e.text) : ev === 'trade' || ev === 'community' ? e.weight >= 2 : ev === 'gift' ? / gives /.test(e.text) : true));
 

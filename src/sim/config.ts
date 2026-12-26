@@ -11,7 +11,14 @@ export const SIGHT = 19;
 export const SEEN_N = 20;          // coarse exploration grid
 
 /** Rough labour cost of each good. Only used by analytics and offline minds, never shown to a language model. */
-export const VALUE: Record<Item, number> = { berries: 1, fish: 1.6, grain: 1, bread: 2.6, wood: 1, stone: 1.3, ore: 2.4, tool: 9, herbs: 2, amber: 3 };
+export const VALUE: Record<Item, number> = { berries: 1, fish: 1.6, grain: 1, bread: 2.6, wood: 1, stone: 1.3, ore: 2.4, tool: 9, herbs: 2, amber: 3, spear: 6, blade: 13 };
+/** What each thing does in a fight: damage range, and how much likelier it is to land. The best one carried is used. */
+export const ARMS: { item: Item | null; dmg: [number, number]; hit: number; breaks: number; power: number }[] = [
+  { item: 'blade', dmg: [16, 28], hit: 0.06, breaks: 1 / 45, power: 2.2 }, { item: 'spear', dmg: [12, 21], hit: 0.1, breaks: 1 / 16, power: 1.75 },
+  { item: 'tool', dmg: [9, 16], hit: 0, breaks: 1 / 30, power: 1.3 }, { item: null, dmg: [6, 12], hit: 0, breaks: 0, power: 1 },
+];
+/** Conflict setting: how fast wild food returns, and how much of it there is to begin with. */
+export const PLENTY = [1, 0.62, 0.4], STOCK = [1, 0.8, 0.6];
 export const NUTRITION: Bag = { bread: 34, fish: 22, berries: 13, grain: 8 };
 export const EDIBLE: Item[] = ['berries', 'fish', 'bread', 'grain'];
 /** fraction lost per day when carried or stored */

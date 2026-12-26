@@ -11,23 +11,35 @@ import { env, getGround, groundY, NOISE_GLSL, patch, U } from './env';
 import { flora } from './geo';
 
 let G: ReturnType<typeof flora> | null = null; const geos = () => (G ??= flora());
+/** Which part of a leaf card is air. z is 0 for solid parts, 1 for a cluster of leaves, 2 for a needled branch running along x. */
+const CUT_GLSL = /* glsl */ `
+bool leafAt(vec2 p){ vec2 i=floor(p), f=fract(p)-.5; float r=h21(i+7.3)*6.283; f=mat2(cos(r),-sin(r),sin(r),cos(r))*f; f.x*=1.+.6*f.y; return length(f*vec2(2.35,1.2))<.56; }
+bool cut(vec3 u){ if(u.z<.5) return false; if(u.z<1.5){ if(length(u.xy)>.98) return true; return !(leafAt(u.xy*1.75+3.5)||leafAt(u.yx*1.75+7.1)||leafAt(u.xy*2.2+1.3)); }
+  float x=u.x*.5+.5, w=(1.-pow(x,2.2))*(.45+.55*smoothstep(.0,.35,x)); float y=abs(u.y); float tw=fract(x*7.-y*1.1); return y>w*(.55+.45*step(tw,.62)) || (y>.07&&fract(x*24.-y*7.)>.66); }
+`;
 export function leafMaterial() {
   const f = (depth: boolean) => (s: THREE.WebGLProgramParametersWithUniforms) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute float leaf; attribute float glow; varying float vLeaf; varying float vGlow; varying float vUp; varying vec2 vI; uniform float uTime,uWind;`)
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute float leaf; attribute vec3 lu; attribute float glow; varying float vLeaf; varying float vGlow; varying float vUp; varying vec2 vI; varying vec3 vL; varying vec3 vLu; uniform float uTime,uWind;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      vLeaf=leaf; vGlow=glow; vec2 ip=instanceMatrix[3].xz; vI=ip; float k=clamp(position.y,0.,4.); float sw=sin(uTime*1.3+ip.x*.35+ip.y*.27)*.5+sin(uTime*2.9+ip.x*.8+position.y)*.22;
+      vLeaf=leaf; vGlow=glow; vL=position; vLu=lu; vec2 ip=instanceMatrix[3].xz; vI=ip; float k=clamp(position.y,0.,4.); float sw=sin(uTime*1.3+ip.x*.35+ip.y*.27)*.5+sin(uTime*2.9+ip.x*.8+position.y)*.22;
       transformed.x+=sw*k*k*.013*uWind*step(.01,leaf); transformed.z+=cos(uTime*1.1+ip.y*.4)*k*k*.008*uWind*step(.01,leaf);
       ${depth ? '' : 'vUp=normalize(mat3(instanceMatrix)*normal).y;'}`);
-    if (!depth) s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vLeaf; varying float vGlow; varying float vUp; varying vec2 vI; uniform float uSnow,uAutumn,uSpring,uTime,uCloud,uNight;${NOISE_GLSL}`)
+    if (depth) s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vLu;${NOISE_GLSL}${CUT_GLSL}`).replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif(cut(vLu)) discard;');
+    if (!depth) s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vLeaf; varying float vGlow; varying float vUp; varying vec2 vI; varying vec3 vL; varying vec3 vLu; uniform float uSnow,uAutumn,uSpring,uTime,uCloud,uNight,uNear;${NOISE_GLSL}${CUT_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+      float lf=step(.2,vLeaf); if(cut(vLu)) discard;
+      // Whatever stands between the camera and what it is looking at thins out, so nobody fights behind a tree.
+      if(uNear>0.){ vec2 sc=vViewPosition.xy/vViewPosition.z; float in1=smoothstep(.30,.12,length(sc))*smoothstep(uNear*.97,uNear*.86,vViewPosition.z); if(h21(gl_FragCoord.xy)<in1*.97) discard; }
+      diffuseColor.rgb*=mix(.74+.34*vn(vL.xz*7.+vL.y*9.)+.16*vn(vL.xy*23.+vL.z*19.),1.,lf); vec2 lq=vLu.xy*3.; if(vLu.z>.5) diffuseColor.rgb*=.74+.5*vn(lq+vL.xz*9.);
       float r0=h21(floor(vI*3.)); float lum=dot(diffuseColor.rgb,vec3(.35,.5,.15)); vec3 fall=mix(mix(vec3(.95,.34,.08),vec3(1.05,.66,.12),r0),vec3(.62,.16,.07),step(.8,r0))*(lum*2.1+.06);
       diffuseColor.rgb=mix(diffuseColor.rgb,fall,uAutumn*smoothstep(.45,.9,vLeaf)*(1.-uSnow*.75)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.255,.22)*(lum+.6),uSnow*smoothstep(.45,.9,vLeaf)*.75);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.89,.95),uSnow*smoothstep(.12,.62,vUp)*(.35+.6*step(.05,vLeaf)));
       diffuseColor.rgb*=1.-uCloud*cloudShade(vI,uTime);`)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif(vLu.z>.5) normal=normalize(vNormal);')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*vGlow*(.5+uNight*1.6);');
   };
-  const m = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }), 'leaf', f(false));
-  const d = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'leafdepth', f(true));
+  const m = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }), 'leaf', f(false));
+  const d = patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }), 'leafdepth', f(true));
   return { m, d };
 }
 
@@ -93,7 +105,7 @@ export function Grass({ count }: { count: number }) {
   const span = 46;
   const geo = useMemo(() => {
     const g = new THREE.InstancedBufferGeometry(), v: number[] = [], h: number[] = [];
-    for (let b = 0; b < 4; b++) { const a = b * 1.7, dx = Math.cos(a) * 0.035, dz = Math.sin(a) * 0.035, ox = Math.cos(a * 2.3) * 0.09, oz = Math.sin(a * 2.3) * 0.09, H = 0.2 + (b % 2) * 0.08; v.push(ox - dx, 0, oz - dz, ox + dx, 0, oz + dz, ox + Math.cos(a + 1) * 0.07, H, oz + Math.sin(a + 1) * 0.07); h.push(0, 0, 1); }
+    for (let b = 0; b < 6; b++) { const a = b * 1.7, dx = Math.cos(a) * 0.02, dz = Math.sin(a) * 0.02, ox = Math.cos(a * 2.3) * 0.09, oz = Math.sin(a * 2.3) * 0.12, H = 0.17 + (b % 3) * 0.05; v.push(ox - dx, 0, oz - dz, ox + dx, 0, oz + dz, ox + Math.cos(a + 1) * 0.07, H, oz + Math.sin(a + 1) * 0.07); h.push(0, 0, 1); }
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('tip', new THREE.Float32BufferAttribute(h, 1)); g.setAttribute('normal', new THREE.Float32BufferAttribute(v.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     const r = { s: 9 }, off = new Float32Array(count * 4); for (let i = 0; i < count; i++) { off[i * 4] = next(r) * span; off[i * 4 + 1] = next(r) * span; off[i * 4 + 2] = next(r) * 6.28; off[i * 4 + 3] = 0.65 + next(r) * 0.75; }
     g.setAttribute('off', new THREE.InstancedBufferAttribute(off, 4)); g.instanceCount = count; return g;
@@ -106,7 +118,7 @@ export function Grass({ count }: { count: number }) {
       float k=smoothstep(.62,.95,hm.r)*smoothstep(6.8,5.4,hm.r)*smoothstep(.62,.35,sl)*smoothstep(.16,.03,wr.r+wr.g)*smoothstep(.25,.5,fbm2(gp*.21)+hm.g*.35); float ed=length(gp-uCenter)/${span / 2}.; k*=smoothstep(1.,.72,ed)*(1.-uSnow*.75);
       float ca=cos(off.z), sa=sin(off.z); vec3 q=position*off.w*(k*1.25+.0001); q.xz=mat2(ca,-sa,sa,ca)*q.xz;
       float gust=vn(gp*.16+vec2(uTime*.9,uTime*.35))-.3; q.xz+=vec2(.13,.06)*tip*k*uWind*(gust+sin(uTime*3.+gp.x*2.)*.1);
-      vec3 transformed=vec3(gp.x,hm.r-.02,gp.y)+q; vec3 gc=grassTint(gp,hm.g,uAutumn,uSpring); vC=mix(gc*.92,gc*1.55+vec3(.03,.035,.0),tip); vP2=gp;`);
+      vec3 transformed=vec3(gp.x,hm.r-.02,gp.y)+q; vec3 gc=grassTint(gp,hm.g,uAutumn,uSpring); vC=mix(gc*.66,gc*.98+vec3(.012,.013,.0),tip); vP2=gp;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vC; varying vec2 vP2; uniform float uTime,uCloud,uWet;${NOISE_GLSL}`).replace('#include <color_fragment>', 'diffuseColor.rgb=vC*(1.-uCloud*cloudShade(vP2,uTime))*(1.-uWet*.25);')
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);');
   }), []);

@@ -28,8 +28,8 @@ export const PRESETS: { id: string; name: string; blurb: string; models: string[
   { id: 'control', name: 'Against a control', blurb: 'Four models living beside four offline baselines.', models: ['tencent/hy4.1-flash', 'offline/planner', 'thinkingmachines/inkling-2-mini', 'offline/reciprocator', 'google/gemma-4-26b-a4b-it', 'offline/opportunist', 'mistralai/mistral-nemo', 'offline/forager'] },
 ];
 
-/** Typical decision without reasoning: ~2,400 tokens in, ~320 out. */
-export const estimateCall = (m: ModelInfo | undefined) => (m ? (2400 * m.prompt + 320 * m.completion) / 1e6 : 0.002);
+/** Typical decision without reasoning: ~3,000 tokens in, ~400 out. */
+export const estimateCall = (m: ModelInfo | undefined) => (m ? (3000 * m.prompt + 400 * m.completion) / 1e6 : 0.002);
 
 /** Swap any model that has left the catalogue for the closest-priced one from the same lab. */
 export function resolveModel(id: string, catalogue: ModelInfo[]): string {

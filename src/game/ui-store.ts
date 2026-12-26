@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { game } from './game';
 import type { NodeKind } from '@/sim/types';
 
-export type Power = 'lightning' | 'meteor' | 'cache' | 'spawn' | `grow:${NodeKind}`;
+export type Power = 'lightning' | 'meteor' | 'cache' | 'arms' | 'spawn' | `grow:${NodeKind}`;
 export interface ServerInfo { live: boolean; reason: string | null; hasKey: boolean; needsCode: boolean; cap: number; spent: number; error?: string }
 interface UI {
   selected: string | null; following: boolean; place: string | null; power: Power | null; spawnModel: string;

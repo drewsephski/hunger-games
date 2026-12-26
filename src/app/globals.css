@@ -109,3 +109,4 @@ button.slot:disabled, .lane:disabled { opacity: 1; }
   .icon, .speed { min-width: 36px; height: 38px; } .btn { min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+.vit { display: block; height: 2px; margin-top: 3px; border-radius: 2px; background: var(--line2); overflow: hidden; } .vit i { display: block; height: 100%; background: var(--mute); transition: width 0.4s; } .vit[data-fight='1'] i { background: var(--bad); }

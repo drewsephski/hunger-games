@@ -1,6 +1,6 @@
 'use client';
 import { Command } from 'cmdk';
-import { Cherry, Croissant, Fish, Gem, Hammer, Leaf, Mountain, Pickaxe, TreePine, Wheat, type LucideIcon } from 'lucide-react';
+import { Cherry, Croissant, Fish, Gem, Hammer, Leaf, Mountain, MoveUpRight, Pickaxe, Sword, TreePine, Wheat, type LucideIcon } from 'lucide-react';
 import { Popover, Tooltip } from 'radix-ui';
 import { useState, type ReactNode } from 'react';
 import { game } from '@/game/game';
@@ -46,7 +46,7 @@ export function Range({ value, min, max, step, onChange, label }: { value: numbe
   return <input type="range" className="range" aria-label={label} min={min} max={max} step={step} value={value} style={{ '--p': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties} onChange={(e) => onChange(+e.target.value)} />;
 }
 
-const ICON: Record<Item, [LucideIcon, string]> = { berries: [Cherry, '#e58088'], fish: [Fish, '#8fbcd6'], grain: [Wheat, '#e2bd63'], bread: [Croissant, '#dba468'], wood: [TreePine, '#a9855d'], stone: [Mountain, '#b3b0aa'], ore: [Pickaxe, '#c98662'], tool: [Hammer, '#cbd0d2'], herbs: [Leaf, '#97c78c'], amber: [Gem, '#f0ab3c'] };
+const ICON: Record<Item, [LucideIcon, string]> = { berries: [Cherry, '#e58088'], fish: [Fish, '#8fbcd6'], grain: [Wheat, '#e2bd63'], bread: [Croissant, '#dba468'], wood: [TreePine, '#a9855d'], stone: [Mountain, '#b3b0aa'], ore: [Pickaxe, '#c98662'], tool: [Hammer, '#cbd0d2'], herbs: [Leaf, '#97c78c'], amber: [Gem, '#f0ab3c'], spear: [MoveUpRight, '#d9c3a0'], blade: [Sword, '#d5dde2'] };
 export function Goods({ bag, empty = 'Nothing' }: { bag: Bag; empty?: string }) {
   const L = Object.entries(bag).filter(([, n]) => n! >= 1) as [Item, number][]; if (!L.length) return <span className="t-mute">{empty}</span>;
   return <div className="flex flex-wrap gap-x-3.5 gap-y-1.5">{L.map(([k, n]) => { const [I, c] = ICON[k]; return <span key={k} className="inline-flex items-center gap-1.5"><I size={14} color={c} strokeWidth={2} />{Math.floor(n)} {k}</span>; })}</div>;
@@ -73,3 +73,6 @@ export function ModelPicker({ children, onPick, side = 'bottom' }: { children: R
 }
 export const ModelLine = ({ id }: { id: string }) => <span className="flex items-center gap-1.5 min-w-0"><Dot id={id} /><span className="truncate">{modelName(id)}</span><span className="t-mute flex-none">{isOffline(id) ? 'offline' : labName(id)}</span></span>;
 export const download = (name: string, text: string) => { const u = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
+
+/** How a life ended, in a few words. */
+export const fate = (a: Agent, all: Record<string, Agent>) => { const k = a.slainBy ? all[a.slainBy]?.name : null; return k ? `killed by ${k}` : `died of ${a.cause}`; };

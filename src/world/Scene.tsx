@@ -1,13 +1,13 @@
 'use client';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Bloom, BrightnessContrast, EffectComposer, HueSaturation, N8AO, SMAA, TiltShift2, ToneMapping, Vignette } from '@react-three/postprocessing';
+import { Bloom, BrightnessContrast, EffectComposer, HueSaturation, N8AO, SMAA, ToneMapping, Vignette } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { game } from '@/game/game';
 import { useGame, useUI } from '@/game/ui-store';
 import { CameraRig } from './Camera';
-import { Precipitation, Wildlife, Wrath } from './Effects';
+import { Blood, Precipitation, Wildlife, Wrath } from './Effects';
 import { env, updateEnv } from './env';
 import { Flora, Grass } from './Flora';
 import { Bonds, Darkroom, Ears } from './Lens';
@@ -31,18 +31,17 @@ function Light({ tier }: { tier: Tier }) {
     fog.color.copy(env.hor).lerp(env.top, 0.22); fog.density = (0.0022 + env.overcast * 0.0009 + env.fog * 0.013) * Math.min(1.3, 48 / env.camDist);
   }, -1);
   const s = tier === 'high' ? 2048 : tier === 'mid' ? 1536 : 1024;
-  return <><directionalLight key={s} ref={sun} castShadow shadow-mapSize={[s, s]} shadow-camera-near={1} shadow-camera-far={240} shadow-bias={-0.0004} shadow-normalBias={0.05} shadow-radius={3} /><hemisphereLight ref={hemi} /></>;
+  return <><directionalLight key={s} ref={sun} castShadow shadow-mapSize={[s, s]} shadow-camera-near={1} shadow-camera-far={240} shadow-bias={-0.0016} shadow-normalBias={0.13} shadow-radius={3} /><hemisphereLight ref={hemi} /></>;
 }
 
 function Post({ tier }: { tier: Tier }) {
-  if (tier === 'low') return <EffectComposer multisampling={0}><ToneMapping mode={ToneMappingMode.AGX} /><HueSaturation saturation={0.2} /><BrightnessContrast brightness={0.035} contrast={0.16} /><Vignette darkness={0.45} offset={0.3} /></EffectComposer>;
+  if (tier === 'low') return <EffectComposer multisampling={0}><ToneMapping mode={ToneMappingMode.AGX} /><HueSaturation saturation={0.06} /><BrightnessContrast brightness={0.02} contrast={0.17} /><Vignette darkness={0.45} offset={0.3} /></EffectComposer>;
   return <EffectComposer multisampling={0} enableNormalPass={false}>
     {tier === 'high' ? <N8AO halfRes aoRadius={1.6} intensity={2.1} distanceFalloff={1} aoSamples={8} denoiseSamples={4} denoiseRadius={8} color="#0a1020" /> : <></>}
     <Bloom mipmapBlur intensity={0.55} luminanceThreshold={1.05} luminanceSmoothing={0.3} radius={0.72} />
-    <TiltShift2 blur={0.075} taper={0.62} samples={5} />
     <ToneMapping mode={ToneMappingMode.AGX} />
-    <HueSaturation saturation={0.2} />
-    <BrightnessContrast brightness={0.035} contrast={0.16} />
+    <HueSaturation saturation={0.06} />
+    <BrightnessContrast brightness={0.02} contrast={0.17} />
     <Vignette darkness={0.5} offset={0.28} />
     <SMAA />
   </EffectComposer>;
@@ -59,7 +58,7 @@ function Governor({ tier, setTier }: { tier: Tier; setTier: (t: Tier) => void })
 function World({ tier }: { tier: Tier }) {
   const g = useGame(), ret = useRef<THREE.Group>(null), seed = g.sim?.w.genesis.seed; const ids = g.sim ? Object.keys(g.sim.w.nodes) : [];
   if (!seed) return null; const key = `${ids.length}-${ids.at(-1)}`;
-  return <><Terrain seed={seed} /><Water /><Flora seed={seed} nodeKey={key} /><Grass key={tier} count={tier === 'high' ? 17000 : tier === 'mid' ? 10000 : 3500} /><Structures /><People /><Precipitation count={tier === 'low' ? 1400 : 3600} /><Wildlife /><Wrath /><Bonds /><CameraRig reticle={ret} />
+  return <><Terrain seed={seed} /><Water /><Flora seed={seed} nodeKey={key} /><Grass key={tier} count={tier === 'high' ? 24000 : tier === 'mid' ? 14000 : 4500} /><Structures /><People /><Precipitation count={tier === 'low' ? 1400 : 3600} /><Wildlife /><Wrath /><Blood /><Bonds /><CameraRig reticle={ret} />
     <group ref={ret} visible={false}><mesh rotation-x={-Math.PI / 2}><ringGeometry args={[0.93, 1, 64]} /><meshBasicMaterial color="#fff" transparent opacity={0.95} depthTest={false} toneMapped={false} /></mesh>{[0, 1, 2, 3].map((i) => <mesh key={i} rotation={[-Math.PI / 2, 0, i * 1.5708]}><ringGeometry args={[1.08, 1.2, 8, 1, -0.12, 0.24]} /><meshBasicMaterial color="#fff" transparent opacity={0.9} depthTest={false} toneMapped={false} /></mesh>)}</group></>;
 }
 

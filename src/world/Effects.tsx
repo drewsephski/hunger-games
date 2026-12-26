@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { game } from '@/game/game';
-import { SIZE } from '@/sim/config';
+import { DAY, SIZE } from '@/sim/config';
 import { env, groundY, NOISE_GLSL, U } from './env';
 
 const rand = (n: number, k: number) => { const s = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -49,7 +49,7 @@ export function Wrath() {
   useFrame(() => {
     const w = game.sim?.w; if (!w) return; const L = last.current;
     if (L.sim !== game.sim) { L.sim = game.sim; L.n = w.scorch.at(-1)?.t ?? 0; }
-    for (const s of w.scorch) if (s.t > L.n || (s.t === w.t && !fx.current.some((f) => f.x === s.x && f.z === s.z) && s.t >= L.n)) { if (!fx.current.some((f) => f.x === s.x && f.z === s.z)) fx.current.push({ x: s.x, z: s.z, big: s.r > 5, age: 0 }); }
+    for (const s of w.scorch) if (w.t - s.t < 60) if (s.t > L.n || (s.t === w.t && !fx.current.some((f) => f.x === s.x && f.z === s.z) && s.t >= L.n)) { if (!fx.current.some((f) => f.x === s.x && f.z === s.z)) fx.current.push({ x: s.x, z: s.z, big: s.r > 5, age: 0 }); }
     L.n = Math.max(L.n, w.scorch.at(-1)?.t ?? 0); fx.current = fx.current.filter((f) => (f.age += env.dt) < 2.6);
     const f = fx.current.at(-1); bolt.current.visible = !!f && !f.big && f.age < 0.55; wave.current.visible = !!f; star.current.visible = false; light.current.intensity = 0; if (!f) return;
     const y = Math.max(0, groundY(f.x, f.z)); if (bolt.current.visible) { bolt.current.position.set(f.x, y, f.z); bm.uniforms.uA.value = (f.age < 0.12 || (f.age > 0.2 && f.age < 0.3) ? 1 : 0.35) * (1 - f.age / 0.55); bm.uniforms.uS.value = Math.floor(f.age * 18) * 3.7 + f.x; if (f.age < 0.05) env.flash = 1; }
@@ -57,4 +57,25 @@ export function Wrath() {
     if (f.big && f.age < 0.35) { star.current.visible = true; const u = 1 - f.age / 0.35; star.current.position.set(f.x - u * 24, y + u * 42, f.z - u * 14); }
   });
   return <><mesh ref={bolt} material={bm} position-y={15} frustumCulled={false} renderOrder={9}><planeGeometry args={[7, 32, 1, 24]} onUpdate={(g) => { if (!g.userData.up) { g.translate(0, 16, 0); g.userData.up = 1; } }} /></mesh><mesh ref={wave} rotation-x={-Math.PI / 2} renderOrder={8}><ringGeometry args={[0.86, 1, 64]} /><meshBasicMaterial color="#fff1d8" transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} /></mesh><mesh ref={star}><icosahedronGeometry args={[0.9, 1]} /><meshBasicMaterial color={[6, 3, 1.2]} toneMapped={false} /></mesh><pointLight ref={light} distance={60} decay={1.6} intensity={0} /></>;
+}
+
+/** What a fight leaves: a brief spray with each wounding blow, and stains that dry and fade over a couple of days. */
+export function Blood() {
+  const NS = 90, ND = 150, stain = useRef<THREE.InstancedMesh>(null!), drops = useRef<THREE.InstancedMesh>(null!), st = useRef<{ sim: unknown; t: number; i: number; laid: string }>({ sim: null, t: 0, i: 0, laid: '' });
+  const pool = useMemo(() => Array.from({ length: ND }, () => ({ x: 0, y: -9, z: 0, vx: 0, vy: 0, vz: 0, life: 0, s: 0, dust: 0 })), []);
+  const sm = useMemo(() => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, uniforms: { uNight: U.uNight, uSunCol: U.uSunCol }, vertexShader: 'attribute vec2 age; varying vec2 vU; varying vec2 vA; void main(){ vU=uv*2.-1.; vA=age; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }',
+    fragmentShader: `varying vec2 vU; varying vec2 vA; uniform float uNight; ${NOISE_GLSL} void main(){ float an=atan(vU.y,vU.x), d=length(vU); float e=.50+.22*vn(vec2(an*1.6+vA.y*40.,vA.y*9.))+.16*vn(vec2(an*5.+vA.y*7.,3.)); float a=smoothstep(e,e-.13,d); float sp=smoothstep(.72,.78,vn(vU*8.+vA.y*31.))*smoothstep(1.,.55,d); a=max(a,sp*.85)*(1.-vA.x); if(a<.02) discard; vec3 c=mix(vec3(.040,.003,.003),vec3(.045,.014,.010),smoothstep(.0,.35,vA.x)); gl_FragColor=vec4(c*mix(1.,.35,uNight),a*.88); }` }), []);
+  const dm = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.35 }), []), ages = useMemo(() => new THREE.InstancedBufferAttribute(new Float32Array(NS * 2), 2), []);
+  const m = useMemo(() => new THREE.Matrix4(), []), q = useMemo(() => new THREE.Quaternion(), []), n = useMemo(() => new THREE.Vector3(), []), v = useMemo(() => new THREE.Vector3(), []), sc = useMemo(() => new THREE.Vector3(), []), Z = useMemo(() => new THREE.Vector3(0, 0, 1), []), red = useMemo(() => new THREE.Color('#5a0806'), []), tan = useMemo(() => new THREE.Color('#8a7a5e'), []);
+  useFrame(() => {
+    const w = game.sim?.w; if (!w) return; const S = st.current; if (S.sim !== game.sim) { S.sim = game.sim; S.t = w.t; S.laid = ''; }
+    for (const h of w.hits ?? []) if (h.t > S.t) { const by = w.agents[h.by], gy = groundY(h.x, h.z), dx = by ? h.x - by.x : 0, dz = by ? h.z - by.z : 0, L = Math.hypot(dx, dz) || 1, c = !h.dmg ? 3 : h.arm ? 9 + Math.min(12, h.dmg) : 4; for (let k = 0; k < c; k++) { const d = pool[S.i++ % ND], r = rand(S.i, 5), r2 = rand(S.i, 8), dust = !h.dmg || (!h.arm && k > 0) ? 1 : 0; Object.assign(d, { x: h.x, y: gy + (dust ? 0.05 : 0.72 + r * 0.25), z: h.z, vx: (dx / L) * (0.6 + r * 1.8) + (r2 - 0.5) * 1.7, vy: dust ? 0.5 : 0.6 + r2 * 1.9, vz: (dz / L) * (0.6 + r * 1.8) + (rand(S.i, 11) - 0.5) * 1.7, life: 1, s: dust ? 0.018 : 0.006 + r2 * 0.012, dust }); } } S.t = w.t;
+    const dt = game.paused ? 0 : env.dt * Math.min(2.5, Math.max(1, game.speed * 0.5)); let live = false; q.identity();
+    pool.forEach((d, i) => { if (d.life > 0) { live = true; d.life -= dt * (d.dust ? 1.8 : 0.75); d.vy -= dt * (d.dust ? 1 : 7.5); d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; const g = groundY(d.x, d.z) + 0.012; if (d.y < g) { d.y = g; d.vx = d.vz = d.vy = 0; } } const s = d.life > 0 ? d.s * Math.min(1, d.life * 3) : 0; drops.current.setMatrixAt(i, m.compose(v.set(d.x, d.y, d.z), q, sc.set(s, d.dust ? s * 0.6 : s * (1 + Math.min(2, Math.abs(d.vy) * 0.6)), s))); drops.current.setColorAt(i, d.dust ? tan : red); });
+    drops.current.visible = live; if (live) { drops.current.instanceMatrix.needsUpdate = true; if (drops.current.instanceColor) drops.current.instanceColor.needsUpdate = true; }
+    const B = w.blood ?? [], key = `${B.length}:${B.at(-1)?.t ?? 0}:${Math.floor(w.t / 40)}`; if (key === S.laid) return; S.laid = key; let c = 0;
+    for (const b of B) { const old = (w.t - b.t) / (DAY * 2); if (old >= 1 || c >= NS) continue; const g = groundY(b.x, b.z); if (g < 0) continue; n.set(groundY(b.x - 0.4, b.z) - groundY(b.x + 0.4, b.z), 0.8, groundY(b.x, b.z - 0.4) - groundY(b.x, b.z + 0.4)).normalize(); q.setFromUnitVectors(Z, n); const r = b.r * 0.62; stain.current.setMatrixAt(c, m.compose(v.set(b.x, g, b.z).addScaledVector(n, 0.035), q, sc.set(r, r, r))); ages.setXY(c, old, (b.x * 7.31 + b.z * 3.17) % 1); c++; }
+    stain.current.count = c; stain.current.instanceMatrix.needsUpdate = true; ages.needsUpdate = true;
+  });
+  return <><instancedMesh ref={stain} args={[undefined, sm, NS]} frustumCulled={false} renderOrder={1}><planeGeometry args={[2, 2]}><primitive object={ages} attach="attributes-age" /></planeGeometry></instancedMesh><instancedMesh ref={drops} args={[undefined, dm, ND]} frustumCulled={false}><icosahedronGeometry args={[1, 1]} /></instancedMesh></>;
 }
